@@ -12,7 +12,10 @@ if (!apiKey) {
 
 export const config = {
   apiKey,
-  baseUrl: 'https://api.openrouteservice.org',
+  // api.openrouteservice.org stängdes 28 sep 2026 – ORS ligger nu under api.heigit.org.
+  // Går att skriva över via .env om adressen ändras igen.
+  routingUrl: process.env.ORS_ROUTING_URL || 'https://api.heigit.org/openrouteservice',
+  geocodeUrl: process.env.ORS_GEOCODE_URL || 'https://api.heigit.org/pelias/v1',
   // Sverige och Norden, ISO 3166-1 alpha-2
   nordicCountries: ['SE', 'NO', 'DK', 'FI', 'IS']
 };

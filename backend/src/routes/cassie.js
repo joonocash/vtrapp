@@ -84,7 +84,7 @@ router.get('/geocode', async (req, res, next) => {
       return res.status(400).json({ error: 'Query-parametern "q" krävs' });
     }
 
-    const response = await axios.get(`${config.baseUrl}/geocode/autocomplete`, {
+    const response = await axios.get(`${config.geocodeUrl}/autocomplete`, {
       params: {
         api_key: config.apiKey,
         text: q,
@@ -127,7 +127,7 @@ router.post('/route', async (req, res, next) => {
     console.log('[cassie] POST till ORS /v2/directions/driving-hgv/geojson:', JSON.stringify(payload));
 
     const response = await axios.post(
-      `${config.baseUrl}/v2/directions/driving-hgv/geojson`,
+      `${config.routingUrl}/v2/directions/driving-hgv/geojson`,
       payload,
       {
         headers: {
@@ -159,12 +159,17 @@ router.post('/route', async (req, res, next) => {
   } catch (error) {
     if (error.response) {
       const status = error.response.status;
+      const data = error.response.data;
+      // Visa statuskoden i UI:t så att det syns om det är nyckel (401/403), kvot (429) eller adress (404).
       const message =
-        error.response.data?.error?.message || error.response.data?.error || 'ORS-fel';
+        data?.error?.message ||
+        (typeof data?.error === 'string' && data.error) ||
+        data?.message ||
+        `ORS-fel (HTTP ${status})`;
       console.error(
         '[cassie] ORS svarade med fel:',
         status,
-        JSON.stringify(error.response.data)
+        JSON.stringify(data)
       );
       return res.status(status >= 400 && status < 600 ? status : 502).json({ error: message });
     }
