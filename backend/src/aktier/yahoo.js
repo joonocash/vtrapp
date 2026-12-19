@@ -160,14 +160,21 @@ export const hamtaBolag = (symbol) =>
     const datum = (q.calendarEvents?.earnings?.earningsDate || [])
       .map((x) => (x instanceof Date ? x.getTime() : typeof tal(x) === 'number' ? tal(x) * 1000 : Date.parse(x)))
       .filter((x) => Number.isFinite(x));
+    const omsattning = tal(f.totalRevenue);
+    const netto = tal(n.netIncomeToCommon);
     return {
+      valuta: f.financialCurrency || 'USD', // utländska bolag redovisar ofta i sin egen valuta
       bransch: [q.assetProfile?.sector, q.assetProfile?.industry].filter(Boolean).join(', ') || null,
       beskrivning: q.assetProfile?.longBusinessSummary?.slice(0, 400) || null,
       kurs: tal(f.currentPrice),
       borsvarde: tal(d.marketCap),
       tillvaxt: tal(f.revenueGrowth),
       vinsttillvaxt: tal(f.earningsGrowth),
-      marginal: tal(f.profitMargins),
+      omsattning,
+      netto,
+      // Yahoo skickar marginalen 0 när den inte kan räknas ut, så räkna hellre själv
+      marginal: omsattning > 0 && Number.isFinite(netto) ? netto / omsattning : tal(f.profitMargins) || null,
+      rorelsekassa: tal(f.operatingCashflow),
       kassaflode: tal(f.freeCashflow),
       kassa: tal(f.totalCash),
       skuld: tal(f.totalDebt),

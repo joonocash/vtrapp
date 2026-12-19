@@ -5,7 +5,8 @@ import {
 } from '../aktier/analys.js';
 import { lager, spara } from '../aktier/lager.js';
 import { EGEN_LISTA, hamtaBolag, hamtaChart, hamtaFlera, hamtaLista, hamtaNyheter } from '../aktier/yahoo.js';
-import { aiPa } from '../aktier/groq.js';
+import { aiPa } from '../aktier/ai.js';
+import { kollaRapport } from '../aktier/sec.js';
 import { korPanel } from '../aktier/panel.js';
 import { byggDiscord } from '../aktier/discord.js';
 
@@ -262,15 +263,29 @@ const fel_ = new Map(); // symbol -> senaste felet, tills någon försöker igen
 let panelKo = Promise.resolve(); // en aktie i taget, annars räcker inte Groqs gratiskvot
 const FARSK_MS = 30 * 60_000;
 
+// Bolagets senaste rapport hos SEC. Ett bolag som tjänar pengar behöver inte kollas.
+// { fel: true } = gick inte att läsa, null = finns inget att läsa.
+async function rapporten(symbol, bolag) {
+  if (bolag?.netto > 0 && bolag.kassaflode > 0) return null;
+  try {
+    return await kollaRapport(symbol);
+  } catch (err) {
+    console.warn(`[aktier] SEC-rapporten för ${symbol}:`, err.message);
+    return { fel: true };
+  }
+}
+
 async function granska(symbol, steg) {
-  const [c, bolag, nyheter] = await Promise.all([
+  const bolaget = hamtaBolag(symbol).catch((err) => { console.warn(`[aktier] inga bolagssiffror för ${symbol}:`, err.message); return null; });
+  const [c, bolag, rapport, nyheter] = await Promise.all([
     hamtaChart(symbol),
-    hamtaBolag(symbol).catch((err) => { console.warn(`[aktier] inga bolagssiffror för ${symbol}:`, err.message); return null; }),
+    bolaget,
+    bolaget.then((b) => rapporten(symbol, b)),
     hamtaNyheter(symbol, 8).catch(() => []),
   ]);
   const tal = nyckeltal(c);
   const resultat_ = await korPanel(
-    { symbol, namn: c.namn, tal, bedomning: bedom(tal), bolag, nyheter },
+    { symbol, namn: c.namn, valuta: c.valuta, tal, bedomning: bedom(tal), bolag, rapport, nyheter },
     (id, rapport) => { steg[id] = rapport; },
   );
   lager.panel[symbol] = resultat_;
@@ -304,7 +319,8 @@ function panel(symbol, { igen = false, nyareAn = Date.now() - FARSK_MS } = {}) {
 function panelKort(symbol) {
   const p = lager.panel[symbol];
   if (!p || Date.now() - p.tid > 3 * 86_400_000) return null; // äldre än tre dagar säger inget
-  return { bast: p.bast, tid: p.tid, varning: p.varning };
+  // Var varningen kom ifrån: "varning i rapporten" eller "varning i nyheterna"
+  return { bast: p.bast, tid: p.tid, varning: p.rapport?.citat ? 'rapporten' : p.varning ? 'nyheterna' : null };
 }
 
 router.get('/panel/:symbol', asynk(async (req, res) => {
@@ -452,7 +468,7 @@ function panelText(p) {
     ...(p.bast !== 'inget' && { varfor: (p.bast === 'lang' ? p.lang : p.veckor).text }),
     ...(emot && { emot }),
     bast: p.bast,
-    varning: p.varning,
+    varning: Boolean(p.varning || p.rapport?.citat),
   };
 }
 
