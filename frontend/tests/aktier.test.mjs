@@ -6,8 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import * as A from '../../backend/src/aktier/analys.js'
-import { byggDiscord, kortNamn, rorelse } from '../../backend/src/aktier/discord.js'
-import { lasAiSvar } from '../../backend/src/aktier/ai.js'
+import { byggDiscord, kortNamn, PASSAR, rorelse } from '../../backend/src/aktier/discord.js'
+import * as P from '../../backend/src/aktier/panel.js'
 import { chart, startaYahoo, BOLAG } from './aktier-yahoo.mjs'
 
 let passed = 0
@@ -131,9 +131,52 @@ await test('bolagsnamn kortas och kan inte förstöra länkarna', () => {
   assert.ok(kortNamn('A'.repeat(80), 'X').length <= 29)
 })
 
-await test('AI-svar som inte ser ut som de ska ignoreras', () => {
-  const ut = lasAiSvar(JSON.stringify({ A: { varfor: 'Bra', emot: 'Dyr', varning: 'ja' }, B: 'trams', C: { varfor: 'x', emot: 'y', varning: true } }), ['A', 'B'])
-  assert.deepEqual(ut, { A: { varfor: 'Bra', emot: 'Dyr', varning: false } })
+await test('Discord visar vad tipset passar för och din plan', () => {
+  const tal = { kurs: 80, idag: 1, hog: 82, lag: 78, relVolym: 1 }
+  const bas = { namn: 'X', valuta: 'USD', avanza: 'https://www.avanza.se/x', tal }
+  const t = byggDiscord({
+    dag: '2026-12-18',
+    innehav: [{ ...bas, symbol: 'A', procent: 1, plan: 'veckor', dagar: 11 }, { ...bas, symbol: 'B', procent: 1, plan: 'veckor', dagar: 70 }, { ...bas, symbol: 'C', procent: 1, plan: 'lang', dagar: 70 }, { ...bas, symbol: 'D', procent: 1, plan: null, dagar: 3 }],
+    foljer: [],
+    kandidater: [{ ...bas, symbol: 'E', poang: 90, bast: 'lang', varfor: 'För', emot: 'Emot' }, { ...bas, symbol: 'F', poang: 80, varfor: 'För', emot: 'Emot' }],
+  }).join('\n')
+  assert.ok(t.includes('⏱️ Plan: några veckor, dag 12') && t.includes('⏰ Planen var några veckor, nu är det dag 71') && t.includes('🌳 Plan: ett år eller mer, dag 71'))
+  assert.equal(t.match(/Plan(en var|:)/g).length, 3)
+  assert.ok(t.includes(`90 poäng · ${PASSAR.lang}\n`) && t.includes('80 poäng\n'))
+})
+
+// ---------- panelen ----------
+
+await test('siffror som AI:n hittat på upptäcks', () => {
+  const u = 'Försäljningen: upp 18,4 %\nBörsvärde: 1,7 miljarder dollar\nNer 1 234,5 % under 50 dagar'
+  assert.deepEqual(P.okandaSiffror('Växer 18,4 %, alltså runt 18 %, värt 1.7 miljarder sen 2024. Två av 3 tror på det. 1 234,5', u), [])
+  assert.deepEqual(P.okandaSiffror('Vinsten steg 45 % och kursen kan nå 120', u), [45, 120])
+})
+
+const chef = (veckor, lang) => ({ veckor: { omdome: veckor, text: 'v' }, lang: { omdome: lang, text: 'l' } })
+const stortBolag = { borsvarde: 4e9, bransch: 'x', beskrivning: 'y', tillvaxt: 0.1, marginal: 0.1 }
+await test('Vakten kan sänka omdömet men aldrig höja det', () => {
+  const kor = (c, x = {}) => P.vakten(c, { tal: { svang: 2.1 }, bolag: stortBolag, allvar: 1, ...x })
+  assert.equal(kor(chef('rimligt', 'rimligt')).bast, 'bada')
+  assert.equal(kor(chef('rimligt', 'avsta')).bast, 'veckor')
+  assert.equal(kor(chef('tveksamt', 'rimligt')).bast, 'lang')
+  assert.equal(kor(chef('avsta', 'tveksamt')).bast, 'inget')
+  const t = (x) => { const r = kor(chef('rimligt', 'rimligt'), x); return [r.veckor.omdome, r.lang.omdome, r.sparrar.length] }
+  assert.deepEqual(t({ allvar: 3 }), ['avsta', 'avsta', 1])
+  assert.deepEqual(t({ uteslut: 'kostar under 2 dollar' }), ['tveksamt', 'tveksamt', 1])
+  assert.deepEqual(t({ bolag: { ...stortBolag, borsvarde: 7e6 } }), ['tveksamt', 'tveksamt', 1])
+  assert.deepEqual(t({ varning: true }), ['tveksamt', 'rimligt', 1])
+  assert.deepEqual(t({ dagarTillRapport: 4 }), ['tveksamt', 'rimligt', 1])
+  assert.deepEqual(t({ dagarTillRapport: 30 }), ['rimligt', 'rimligt', 0])
+  assert.deepEqual(t({ bolag: null }), ['rimligt', 'tveksamt', 1])
+  const redanNej = kor(chef('avsta', 'avsta'), { allvar: 2, varning: true, uteslut: 'handlas för lite' })
+  assert.deepEqual([redanNej.veckor.omdome, redanNej.lang.omdome, redanNej.sparrar], ['avsta', 'avsta', []])
+})
+
+await test('över dagen är alltid nej, med skälet i siffror', () => {
+  const { dag } = P.vakten(chef('rimligt', 'rimligt'), { tal: { svang: 2.14 }, bolag: stortBolag, allvar: 1 })
+  assert.equal(dag.omdome, 'avsta')
+  assert.ok(dag.text.includes('2,1\u00a0%') && dag.text.includes('runt 1\u00a0%'))
 })
 
 // ---------- hela API:t ----------
@@ -142,6 +185,7 @@ const yahoo = await startaYahoo()
 const mapp = fs.mkdtempSync(path.join(os.tmpdir(), 'aktier-'))
 process.env.AKTIER_YAHOO_URL = `http://127.0.0.1:${yahoo.address().port}`
 process.env.AKTIER_DATA_DIR = mapp
+process.env.GROQ_URL = `http://127.0.0.1:${yahoo.address().port}/groq`
 delete process.env.GROQ_API_KEY
 const express = createRequire(new URL('../../backend/package.json', import.meta.url))('express')
 const { default: router, dagligtFacit } = await import('../../backend/src/routes/aktier.js')
@@ -256,6 +300,108 @@ await test('dagens förslag loggas en gång, efter stängning', async () => {
     assert.equal(lager.logg[1].datum, dag)
     assert.equal(lager.logg[1].forslag[0].symbol, 'UPPAT')
   }
+})
+
+const vantaPanel = async (symbol) => {
+  for (let i = 0; i < 100; i++) {
+    const [, p] = await api('GET', `panel/${symbol}`)
+    if (p.status !== 'kor') return p
+    await new Promise((k) => setTimeout(k, 50))
+  }
+  throw new Error('panelen blev aldrig klar')
+}
+
+await test('utan nyckel säger panelen vad som saknas', async () => {
+  const [kod, j] = await api('POST', 'panel/UPPAT')
+  assert.deepEqual([kod, j.error.includes('GROQ_API_KEY')], [503, true])
+  assert.equal((await api('GET', 'panel/UPPAT'))[1].ai, false)
+})
+
+await test('panelen: varje agent får bara sitt eget underlag', async () => {
+  process.env.GROQ_API_KEY = 'test'
+  yahoo.anrop = []
+  assert.equal((await api('POST', 'panel/UPPAT'))[0], 202)
+  assert.equal((await api('POST', 'panel/UPPAT'))[0], 202) // dubbelklick startar inte om
+  const p = await vantaPanel('UPPAT')
+  assert.equal(p.status, 'klar')
+  const r = p.resultat
+  assert.deepEqual([r.veckor.omdome, r.lang.omdome, r.bast, r.dag.omdome], ['rimligt', 'tveksamt', 'veckor', 'avsta'])
+  assert.deepEqual(r.rapporter.map((x) => x.id), ['nyheter', 'bolag', 'kurs', 'skeptiker'])
+  assert.deepEqual(r.rapporter.flatMap((x) => x.okanda), [])
+  assert.equal(yahoo.anrop.length, 5)
+  const u = Object.fromEntries(yahoo.anrop.map((x) => [x.roll, x]))
+  assert.ok(u.Nyhetsagenten.underlag.includes('raises full-year') && !u.Nyhetsagenten.underlag.includes('%'))
+  assert.ok(u.Bolagsagenten.underlag.includes('upp 18,4 %') && !u.Bolagsagenten.underlag.includes('tre månader'))
+  assert.ok(u.Kursagenten.underlag.includes('tre månader') && !u.Kursagenten.underlag.includes('Vinstmarginal'))
+  assert.ok(u.Skeptikern.underlag.includes('Vinstmarginal') && u.Skeptikern.underlag.includes('tre månader'))
+  assert.ok(u.Chefen.underlag.includes('Skeptikern (allvar 2 av 3)'))
+  assert.notEqual(u.Kursagenten.modell, u.Chefen.modell)
+  assert.equal(paDisk().panel.UPPAT.bast, 'veckor')
+  // Ett färskt svar återanvänds
+  await api('POST', 'panel/UPPAT'); await vantaPanel('UPPAT')
+  assert.equal(yahoo.anrop.length, 5)
+})
+
+await test('panelen klarar kvotstopp, trasiga svar och agenter som inte svarar', async () => {
+  yahoo.groq = { kvot: 1, vanta: 1 }
+  await api('POST', 'panel/NERAT')
+  assert.equal((await vantaPanel('NERAT')).status, 'klar')
+
+  yahoo.groq = { nere: ['Skeptikern'], svar: { Chefen: { lang: { omdome: 'rimligt', text: 'Bra bolag.' } } } }
+  await api('POST', 'panel/UPPAT', { igen: true })
+  let p = await vantaPanel('UPPAT')
+  assert.equal(p.resultat.bast, 'inget', 'utan Skeptikern blir det aldrig ja')
+  assert.ok(p.resultat.rapporter[3].fel)
+
+  yahoo.groq = { trasig: ['Chefen'] }
+  await api('POST', 'panel/UPPAT', { igen: true })
+  p = await vantaPanel('UPPAT')
+  assert.deepEqual([p.status, p.fel], ['fel', 'AI:n svarade med trasig text'])
+  assert.equal(p.resultat.bast, 'inget', 'förra svaret ligger kvar')
+
+  yahoo.groq = { kvot: 99, vanta: 900 }
+  await api('POST', 'panel/UPPAT', { igen: true })
+  assert.match((await vantaPanel('UPPAT')).fel, /gratiskvot/)
+
+  // Otydligt omdöme och påhittade siffror
+  yahoo.groq = { svar: { Chefen: { veckor: { omdome: 'KÖP!!', text: 'Kan stiga 85 % på en månad.' } } } }
+  await api('POST', 'panel/UPPAT', { igen: true })
+  p = await vantaPanel('UPPAT')
+  assert.equal(p.resultat.veckor.omdome, 'tveksamt')
+  assert.deepEqual(p.resultat.okanda, [85])
+  yahoo.groq = {}
+})
+
+await test('utan bolagssiffror frågas inte Bolagsagenten, och lång sikt blir aldrig ja', async () => {
+  yahoo.anrop = []
+  yahoo.groq = { svar: { Chefen: { lang: { omdome: 'rimligt', text: 'Ja.' } } } }
+  await api('POST', 'panel/QSX')
+  const p = await vantaPanel('QSX')
+  assert.ok(!yahoo.anrop.some((x) => x.roll === 'Bolagsagenten'))
+  assert.equal(p.resultat.lang.omdome, 'tveksamt')
+  yahoo.groq = {}
+})
+
+await test('kortet, köpet och Discord får med panelens svar', async () => {
+  await api('POST', 'panel/UPPAT', { igen: true }); await vantaPanel('UPPAT')
+  const [, f] = await api('GET', 'forslag')
+  assert.equal(f.kandidater.find((k) => k.symbol === 'UPPAT').panel.bast, 'veckor')
+  const [, d] = await api('GET', 'discord')
+  const t = d.meddelanden.join('\n')
+  assert.match(t, /UPPAT.*passar några veckor/)
+  assert.ok(t.includes('-# Emot: Priset är redan 6,8 gånger'))
+  const [, k] = await api('POST', 'kop', { symbol: 'UPPAT', plan: 'veckor' })
+  assert.equal(k.kop.plan, 'veckor')
+  await api('PATCH', `innehav/${k.kop.id}`, { plan: 'trams' })
+  assert.equal(lager.innehav[0].plan, null)
+  await api('DELETE', `innehav/${k.kop.id}`)
+})
+
+await test('facit skiljer på panelens ja och nej', () => {
+  const e = { spy: 101, kurser: { A: 12, B: 9 } }
+  const logg = [{ datum: '2026-01-01', spy: 100, efter20: e, forslag: [{ symbol: 'A', kurs: 10, panel: { veckor: 'rimligt' } }, { symbol: 'B', kurs: 10, panel: { veckor: 'avsta' } }] }]
+  assert.ok(Math.abs(A.facit(logg, 'efter20', (x) => x.panel?.veckor === 'rimligt').aktie - 20) < 1e-9)
+  assert.equal(A.facit(logg, 'efter20', (x) => x.panel?.veckor !== 'rimligt').antal, 1)
 })
 
 await test('om Yahoo är nere finns köpen kvar', async () => {

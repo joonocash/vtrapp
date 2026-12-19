@@ -4,16 +4,17 @@ import {
   avanzaFalt, bedom, borsdag, facit, kursEfter, lasSymboler, marknadslage, nyckeltal, rensaAvanzaLank, resultat, SYMBOL, valjKandidater,
 } from '../aktier/analys.js';
 import { lager, spara } from '../aktier/lager.js';
-import { EGEN_LISTA, hamtaChart, hamtaFlera, hamtaLista, hamtaNyheter } from '../aktier/yahoo.js';
-import { aiPa, skrivSkal } from '../aktier/ai.js';
+import { EGEN_LISTA, hamtaBolag, hamtaChart, hamtaFlera, hamtaLista, hamtaNyheter } from '../aktier/yahoo.js';
+import { aiPa } from '../aktier/groq.js';
+import { korPanel } from '../aktier/panel.js';
 import { byggDiscord } from '../aktier/discord.js';
 
 // Aktier-fliken. Läser kurser från Yahoo och sparar vad du säger att du köpt.
 // Den pratar aldrig med Avanza: köpen gör du själv via länken.
 //
 //   GET    /oversikt         dina aktier, följda aktier och om börsen är öppen
-//   POST   /kop              { symbol, antal? }  sparar kursen just nu
-//   PATCH  /innehav/:id      { kurs?, antal? }   rätta om du fick ett annat pris
+//   POST   /kop              { symbol, antal?, plan? }  sparar kursen just nu
+//   PATCH  /innehav/:id      { kurs?, antal?, plan? }   rätta om du fick ett annat pris
 //   DELETE /innehav/:id      ångra ett köp
 //   POST   /salj/:id         flyttar aktien till sålda med kursen just nu
 //   POST   /salda/:id/angra  ångra en försäljning
@@ -21,6 +22,8 @@ import { byggDiscord } from '../aktier/discord.js';
 //   DELETE /folj/:symbol
 //   PUT    /avanza/:symbol   { lank }  direktlänk till aktien hos Avanza
 //   GET    /forslag          vad som rör sig i USA och vilka som ser starka ut
+//   POST   /panel/:symbol    { igen? }  låt AI-panelen granska en aktie
+//   GET    /panel/:symbol    hur långt panelen kommit, och vad den kom fram till
 //   GET    /facit            sålda aktier och hur förslagen gått mot S&P 500
 //   GET    /discord          färdig text till n8n
 
@@ -28,6 +31,9 @@ const router = express.Router();
 const INDEX = 'SPY'; // fond som följer S&P 500
 const DOLLAR = 'SEK=X'; // kronor per dollar
 const LANG_TTL = 900_000;
+
+const PLANER = ['veckor', 'lang']; // hur länge du tänkt äga aktien
+const lasPlan = (x) => (PLANER.includes(x) ? x : null);
 
 const asynk = (fn) => (req, res, next) => fn(req, res, next).catch(next);
 const fel = (res, status, text) => res.status(status).json({ error: text });
@@ -53,6 +59,7 @@ async function oversikt() {
       valuta: c?.valuta || extra.valuta || 'USD',
       tal: c ? nyckeltal(c) : null,
       ...avanzaFalt(symbol, lager.avanza, namn),
+      panel: panelKort(symbol),
     };
   };
   const agda = new Set(lager.innehav.map((x) => x.symbol));
@@ -62,7 +69,7 @@ async function oversikt() {
       .map((x) => {
         const r = rad(x.symbol, x);
         const res = r.tal ? resultat(x, r.tal.kurs, x.valuta === 'USD' ? usdsek : null) : { procent: null, procentSek: null };
-        return { ...r, id: x.id, kopkurs: x.kurs, antal: x.antal, tid: x.tid, ...res, vinst: r.tal && x.antal ? (r.tal.kurs - x.kurs) * x.antal : null };
+        return { ...r, id: x.id, kopkurs: x.kurs, antal: x.antal, tid: x.tid, plan: x.plan ?? null, dagar: Math.floor((Date.now() - x.tid) / 86_400_000), ...res, vinst: r.tal && x.antal ? (r.tal.kurs - x.kurs) * x.antal : null };
       })
       .sort((a, b) => b.tid - a.tid),
     // En aktie du äger visas bland dina, inte en gång till här
@@ -85,7 +92,7 @@ router.post('/kop', asynk(async (req, res) => {
   }
   const [spy, usdsek] = await Promise.all([index(), dollar()]);
   const kop = {
-    id: randomUUID(), symbol, namn: c.namn, valuta: c.valuta, kurs: c.kurs, antal, tid: Date.now(),
+    id: randomUUID(), symbol, namn: c.namn, valuta: c.valuta, kurs: c.kurs, antal, plan: lasPlan(req.body?.plan), tid: Date.now(),
     spy: spy?.kurs ?? null, usdsek: c.valuta === 'USD' ? usdsek : null,
   };
   lager.innehav.push(kop);
@@ -101,7 +108,7 @@ router.patch('/innehav/:id', (req, res) => {
   const antal = 'antal' in body ? positivt(body.antal) : kop.antal;
   if (kurs == null || Number.isNaN(kurs)) return fel(res, 400, 'Priset går inte att läsa');
   if (Number.isNaN(antal)) return fel(res, 400, 'Antalet går inte att läsa');
-  Object.assign(kop, { kurs, antal });
+  Object.assign(kop, { kurs, antal, plan: 'plan' in body ? lasPlan(body.plan) : kop.plan ?? null });
   spara();
   return res.json({ kop });
 });
@@ -198,7 +205,6 @@ async function skanna() {
 
   const kandidater = valjKandidater(rader);
   await Promise.all(kandidater.map(async (k) => { k.nyheter = await hamtaNyheter(k.symbol).catch(() => []); }));
-  const ai = await skrivSkal(kandidater);
 
   const franRad = (r) => ({ symbol: r.symbol, namn: r.namn, kurs: r.tal.kurs, idag: r.tal.idag, relVolym: r.tal.relVolym });
   const franLista = (q) => ({ symbol: q.symbol, namn: q.namn, kurs: q.kurs, idag: q.idag, relVolym: charts.has(q.symbol) ? nyckeltal(charts.get(q.symbol)).relVolym : null });
@@ -220,13 +226,11 @@ async function skanna() {
     uppdaterad: Date.now(),
     antal: charts.size,
     helaUsa: listorFunkar, // false = bara vår egen lista, Yahoos listor gick inte att nå
-    ai: aiPa() && Object.keys(ai).length > 0,
     marknad: spy ? { ...marknadslage(spy), dag: spy.kursDag } : null,
     kandidater: kandidater.map((k) => ({
       symbol: k.symbol, namn: k.namn, valuta: k.valuta, tal: k.tal, poang: k.bedomning.poang, nyheter: k.nyheter,
-      varfor: ai[k.symbol]?.varfor || stor(k.bedomning.skal.join(', ')),
-      emot: ai[k.symbol]?.emot || stor(k.bedomning.emot.join(', ')),
-      varning: ai[k.symbol]?.varning || false,
+      varfor: stor(k.bedomning.skal.join(', ')),
+      emot: stor(k.bedomning.emot.join(', ')),
     })),
     rorelser,
   };
@@ -251,10 +255,95 @@ async function forslag({ farsk = false } = {}) {
 // Är senaste skanningen gjord efter att börsen stängde?
 const skannatEfter = (spy) => Boolean(skanning.data && spy?.session && skanning.tid / 1000 >= spy.session.slut);
 
+// ---------- AI-panelen ----------
+
+const jobb = new Map(); // symbol -> { start, steg, lofte } medan panelen jobbar
+const fel_ = new Map(); // symbol -> senaste felet, tills någon försöker igen
+let panelKo = Promise.resolve(); // en aktie i taget, annars räcker inte Groqs gratiskvot
+const FARSK_MS = 30 * 60_000;
+
+async function granska(symbol, steg) {
+  const [c, bolag, nyheter] = await Promise.all([
+    hamtaChart(symbol),
+    hamtaBolag(symbol).catch((err) => { console.warn(`[aktier] inga bolagssiffror för ${symbol}:`, err.message); return null; }),
+    hamtaNyheter(symbol, 8).catch(() => []),
+  ]);
+  const tal = nyckeltal(c);
+  const resultat_ = await korPanel(
+    { symbol, namn: c.namn, tal, bedomning: bedom(tal), bolag, nyheter },
+    (id, rapport) => { steg[id] = rapport; },
+  );
+  lager.panel[symbol] = resultat_;
+  // Spara de 60 senaste
+  const gamla = Object.values(lager.panel).sort((a, b) => b.tid - a.tid).slice(60);
+  for (const g of gamla) delete lager.panel[g.symbol];
+  spara();
+  return resultat_;
+}
+
+// Ger löftet om ett resultat. Återanvänder ett pågående jobb och ett färskt svar.
+function panel(symbol, { igen = false, nyareAn = Date.now() - FARSK_MS } = {}) {
+  if (jobb.has(symbol)) return jobb.get(symbol).lofte;
+  if (!igen && lager.panel[symbol]?.tid >= nyareAn) return Promise.resolve(lager.panel[symbol]);
+  const steg = {};
+  fel_.delete(symbol);
+  const lofte = panelKo.then(() => granska(symbol, steg))
+    .catch((err) => {
+      console.warn(`[aktier] panelen för ${symbol}:`, err.message);
+      fel_.set(symbol, err.message);
+      throw err;
+    })
+    .finally(() => jobb.delete(symbol));
+  panelKo = lofte.catch(() => {});
+  jobb.set(symbol, { start: Date.now(), steg, lofte });
+  lofte.catch(() => {}); // felet visas via GET, det ska inte krascha servern
+  return lofte;
+}
+
+// Det som får plats på ett kort och i Discord.
+function panelKort(symbol) {
+  const p = lager.panel[symbol];
+  if (!p || Date.now() - p.tid > 3 * 86_400_000) return null; // äldre än tre dagar säger inget
+  return { bast: p.bast, tid: p.tid, varning: p.varning };
+}
+
+router.get('/panel/:symbol', asynk(async (req, res) => {
+  const symbol = lasSymboler(req.params.symbol)[0];
+  if (!symbol) return fel(res, 400, 'Okänd ticker');
+  let c;
+  try {
+    c = await hamtaChart(symbol);
+  } catch (err) {
+    return fel(res, err.status === 404 ? 404 : 502, err.status === 404 ? `Hittar ingen aktie som heter ${symbol}` : 'Yahoo svarar inte just nu. Prova igen om en stund.');
+  }
+  const j = jobb.get(symbol);
+  const spy = await index();
+  return res.json({
+    ai: aiPa(),
+    status: j ? 'kor' : fel_.has(symbol) ? 'fel' : lager.panel[symbol] ? 'klar' : 'ingen',
+    fel: fel_.get(symbol) || null,
+    vantar: j ? Object.keys(j.steg).length === 0 && [...jobb.keys()].indexOf(symbol) : 0, // antal före i kön
+    steg: j ? Object.values(j.steg) : [],
+    resultat: j ? null : lager.panel[symbol] || null,
+    marknad: spy ? marknadslage(spy) : null,
+    aktie: medLage({ symbol, namn: c.namn, valuta: c.valuta, tal: nyckeltal(c) }),
+  });
+}));
+
+router.post('/panel/:symbol', (req, res) => {
+  const symbol = lasSymboler(req.params.symbol)[0];
+  if (!symbol) return fel(res, 400, 'Okänd ticker');
+  if (!aiPa()) return fel(res, 503, 'Panelen behöver GROQ_API_KEY i backend/.env');
+  if (jobb.size >= 8 && !jobb.has(symbol)) return fel(res, 429, 'Panelen har fullt upp. Prova igen om några minuter.');
+  panel(symbol, { igen: req.body?.igen === true });
+  return res.status(202).json({ ok: true });
+});
+
 // Länk, om du äger den och om du följer den ändras oftare än skanningen: lägg på sist.
 function medLage(r) {
   return {
     ...r,
+    panel: panelKort(r.symbol),
     ...avanzaFalt(r.symbol, lager.avanza, r.namn),
     ager: lager.innehav.some((x) => x.symbol === r.symbol),
     foljer: lager.foljer.includes(r.symbol),
@@ -270,6 +359,7 @@ router.get('/forslag', asynk(async (req, res) => {
   }
   return res.json({
     ...d,
+    ai: aiPa(),
     pagar: Boolean(skanning.pagar), // en nyare är på väg, sidan hämtar igen om en stund
     kandidater: d.kandidater.map(medLage),
     rorelser: Object.fromEntries(Object.entries(d.rorelser).map(([k, v]) => [k, v.map(medLage)])),
@@ -303,14 +393,34 @@ export async function dagligtFacit(nu = Date.now()) {
   lager.logg.push({ datum: spy.kursDag, spy: spy.kurs, forslag: d.kandidater.slice(0, 5).map((k) => ({ symbol: k.symbol, kurs: k.tal.kurs, poang: k.poang })) });
   lager.logg = lager.logg.slice(-260); // ungefär ett år
   spara();
+  if (aiPa()) granskaKvallens(lager.logg[lager.logg.length - 1], spy.session.slut * 1000);
   return true;
 }
 
-// Startas från index.js. Kollar var tionde minut om börsen stängt.
+// Panelen går igenom kvällens förslag, så att svaren är klara när n8n hämtar texten.
+// Omdömet sparas i facit, så att det går att se om panelens ja är värt något.
+async function granskaKvallens(rad, stangning) {
+  for (const f of rad.forslag) {
+    try {
+      const p = await panel(f.symbol, { nyareAn: stangning });
+      f.panel = { veckor: p.veckor.omdome, lang: p.lang.omdome };
+      spara();
+    } catch {
+      // loggas i panel(): förslaget finns kvar utan omdöme
+    }
+  }
+}
+
+// Startas från index.js. Kollar varannan minut om börsen stängt. USA stänger 22 svensk
+// tid (19 på halvdagar), så resten av dygnet behöver Yahoo inte frågas.
 export function startaFacit() {
-  const kor = () => dagligtFacit().catch((err) => console.warn('[aktier] facit:', err.message));
+  const kor = () => {
+    const timme = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }).format(new Date()));
+    if (timme < 13) return;
+    dagligtFacit().catch((err) => console.warn('[aktier] facit:', err.message));
+  };
   setTimeout(kor, 30_000).unref();
-  setInterval(kor, 600_000).unref();
+  setInterval(kor, 120_000).unref();
 }
 
 router.get('/facit', (req, res) => {
@@ -324,23 +434,53 @@ router.get('/facit', (req, res) => {
     dagar: lager.logg.length,
     vecka: facit(lager.logg, 'efter5'),
     manad: facit(lager.logg, 'efter20'),
+    panelJa: facit(lager.logg, 'efter20', (f) => f.panel?.veckor === 'rimligt'),
+    panelNej: facit(lager.logg, 'efter20', (f) => f.panel && f.panel.veckor !== 'rimligt'),
     senaste: lager.logg.slice(-10).reverse(),
   });
 });
 
 // ---------- n8n ----------
 
+// Panelens För och Emot i stället för reglernas
+function panelText(p) {
+  const skeptiker = p.rapporter.find((r) => r.id === 'skeptiker');
+  return {
+    varfor: (p.bast === 'lang' ? p.lang : p.veckor).text,
+    ...(skeptiker?.text && { emot: skeptiker.text }),
+    bast: p.bast,
+    varning: p.varning,
+  };
+}
+
+const sov = (ms) => new Promise((k) => { setTimeout(k, ms); });
+
 router.get('/discord', asynk(async (req, res) => {
+  const start = Date.now();
   const o = await oversikt();
   // Förslagen är en bonus: går skanningen sönder ska dina egna aktier komma ändå.
-  const d = await forslag({ farsk: !skannatEfter(await index()) }).catch(() => null);
+  const spy = await index();
+  const d = await forslag({ farsk: !skannatEfter(spy) }).catch(() => null);
   const dag = o.marknad?.dag || borsdag(Date.now() / 1000);
   const agda = new Set(o.innehav.map((x) => x.symbol));
+  const topp = d ? d.kandidater.filter((k) => !agda.has(k.symbol)).slice(0, 3) : [];
+  if (aiPa() && topp.length) {
+    // Oftast är panelen redan klar. Vänta annars, men nginx klipper efter 60 sekunder.
+    const nyareAn = spy?.session ? Math.min(spy.session.slut * 1000, Date.now()) : undefined;
+    await Promise.race([
+      Promise.allSettled(topp.map((k) => panel(k.symbol, { nyareAn }))),
+      sov(Math.max(0, 48_000 - (Date.now() - start))),
+    ]);
+  }
   const meddelanden = byggDiscord({
     dag,
     innehav: o.innehav,
     foljer: o.foljer,
-    kandidater: d ? d.kandidater.filter((k) => !agda.has(k.symbol)).slice(0, 3).map(medLage) : [],
+    kandidater: topp.map((k) => {
+      const p = lager.panel[k.symbol];
+      const farskt = panelKort(k.symbol);
+      return { ...medLage(k), ...(farskt && panelText(p)) };
+    }),
   });
   // Stängt idag (helgdag i USA): n8n ska vara tyst. Vet vi inte, skicka hellre än att tiga.
   res.json({ skicka: o.marknad ? o.marknad.handelsdag : true, dag, meddelanden });

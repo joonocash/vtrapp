@@ -40,8 +40,12 @@ så första gången öppnas deras sök och du klistrar in aktiens länk. Den spa
 - Efter stängning sparas dagens fem bästa förslag. *Facit* visar hur de gått efter 5 och 20
   handelsdagar jämfört med S&P 500.
 - n8n hämtar kvällens Discord-text från `GET /api/aktier/discord`.
-- Valfritt: med `GROQ_API_KEY` i `backend/.env` skriver en AI texterna *För* och *Emot* och varnar
-  för dåliga nyheter. Den väljer aldrig aktier.
+- *Koll innan köp* (`#/aktier/koll/ASTS`) är en AI-panel som granskar en aktie. Nyhetsagenten,
+  Bolagsagenten och Kursagenten ser varsitt underlag, Skeptikern letar skäl att låta bli och Chefen
+  svarar för några veckor och för ett år eller mer. Sist kommer Vakten, vanlig kod som kan sänka
+  svaret men aldrig höja det. Allt finns i `backend/src/aktier/panel.js`.
+- Panelen kräver `GROQ_API_KEY` i `backend/.env` (gratis hos Groq). Den granskar kvällens fem
+  förslag av sig själv, och *Facit* visar om dess ja är värda något.
 
 Titta på fliken utan internet med låtsaskurser: se kommentaren överst i
 `frontend/tests/aktier-yahoo.mjs`.

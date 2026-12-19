@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { Check, Eye, TriangleAlert } from 'lucide-react';
 import { useAktier } from './api.js';
 import { klocka, kurs, tal } from './format.js';
-import { AvanzaKnapp, Fel, Knapp, Procent, SparaLank } from './ui.jsx';
+import { AvanzaKnapp, Fel, Knapp, KollKnapp, Procent, SparaLank } from './ui.jsx';
 import { Laddar, Panel, Sparkline, Stapel, Tom, Val } from '../wow/ui.jsx';
 
 function Kandidat({ rad, dagText, kop, folj, sparaLank }) {
@@ -31,7 +31,7 @@ function Kandidat({ rad, dagText, kop, folj, sparaLank }) {
       <dl className="flex flex-col gap-2 text-sm">
         <div><dt className="text-xs font-medium text-[#86efac]">För</dt><dd className="text-gray-200">{rad.varfor}</dd></div>
         <div>
-          <dt className="flex items-center gap-1 text-xs font-medium text-[#fca5a5]">Emot{rad.varning && <><TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" /> varning i nyheterna</>}</dt>
+          <dt className="flex items-center gap-1 text-xs font-medium text-[#fca5a5]">Emot{rad.panel?.varning && <><TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" /> varning i nyheterna</>}</dt>
           <dd className="text-gray-200">{rad.emot}</dd>
         </div>
       </dl>
@@ -43,7 +43,8 @@ function Kandidat({ rad, dagText, kop, folj, sparaLank }) {
         </ul>
       )}
       <div className="mt-auto flex flex-wrap gap-2">
-        <AvanzaKnapp rad={rad} stil="stark" onSok={() => setLetar(true)} className="flex-1" />
+        <KollKnapp rad={rad} stil="stark" className="w-full" />
+        <AvanzaKnapp rad={rad} onSok={() => setLetar(true)} className="flex-1" />
         <Knapp className="flex-1" disabled={upptagen} onClick={async () => { setUpptagen(true); await kop(rad.symbol); setUpptagen(false); }}>
           {rad.ager && <Check className="h-4 w-4 text-[#4ade80]" aria-hidden="true" />}{rad.ager ? 'Köpt, köp mer' : 'Jag köpte'}
         </Knapp>
@@ -80,7 +81,7 @@ export default function Usa({ version, kop, folj, sparaLank }) {
         <div>
           <h2 className="font-display text-[19px] font-semibold text-white">Starka just nu</h2>
           <p className="mt-1 max-w-2xl text-sm text-gray-400">
-            {data.antal} aktier poängsatta klockan {klocka(data.uppdaterad)} på trend, styrka, närhet till årshögsta och volym. Sådant som redan rusat sållas bort. Ingen vet vad som stiger härnäst, så titta i Facit hur förslagen brukar gå.
+            {data.antal} aktier poängsatta klockan {klocka(data.uppdaterad)} på trend, styrka, närhet till årshögsta och volym. Sådant som redan rusat sållas bort. Reglerna ser bara kursen, så de säger mest något om de närmaste veckorna. Tryck på Koll innan köp för att se om aktien också håller på längre sikt.
           </p>
           {!data.helaUsa && <p className="mt-2 text-sm text-[#fdba74]">Yahoos listor gick inte att nå, så just nu kollas bara cirka 60 stora bolag.</p>}
         </div>
@@ -104,7 +105,8 @@ export default function Usa({ version, kop, folj, sparaLank }) {
                   <p className="text-gray-200">{kurs(r.kurs)} <Procent x={r.idag} /></p>
                   <p className="text-xs text-gray-400">{r.relVolym != null ? `volym ${tal(r.relVolym, 1)}× normalt` : '\u00a0'}</p>
                 </div>
-                <AvanzaKnapp rad={r} stil="tyst" liten />
+                <KollKnapp rad={r} stil="tyst" bara className="!px-3" />
+                <AvanzaKnapp rad={r} stil="tyst" liten className="!px-3" />
               </li>
             ))}
           </ul>
