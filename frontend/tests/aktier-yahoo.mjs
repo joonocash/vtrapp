@@ -4,7 +4,8 @@
 //   node frontend/tests/aktier-yahoo.mjs 4599
 //   AKTIER_YAHOO_URL=http://127.0.0.1:4599 AKTIER_DATA_DIR=/tmp/aktier npm run dev:backend
 // Vill du se AI-panelen också: lägg till GROQ_API_KEY=x GROQ_URL=http://127.0.0.1:4599/groq
-// och för Gemini och SEC: GEMINI_API_KEY=x GEMINI_URL=http://127.0.0.1:4599/gemini SEC_URL=http://127.0.0.1:4599
+// och för Gemini och SEC: GEMINI_API_KEY=x GEMINI_URL=http://127.0.0.1:4599/gemini
+// SEC_KONTAKT=jag@example.com SEC_URL=http://127.0.0.1:4599
 import http from 'node:http'
 import { fileURLToPath } from 'node:url'
 
@@ -166,6 +167,10 @@ export function startaYahoo(port = 0) {
         const lage = server.gemini || {}
         const { roll, svar } = groqSvar(kropp, lage.svar)
         server.anrop?.push({ roll, modell: kropp.model, tjanst: 'Gemini', tank: kropp.reasoning_effort, underlag: kropp.messages[1].content })
+        if (lage.overlast > 0 && kropp.model === 'gemini-4-hydrogen') {
+          lage.overlast -= 1
+          return svara(503, [{ error: { code: 503, status: 'UNAVAILABLE' } }])
+        }
         const fel = lage.fel?.[kropp.model] // [status, text]
         if (fel && !(fel[2] && !kropp.response_format)) return res.writeHead(fel[0], { 'content-type': 'application/json' }).end(fel[1])
         return setTimeout(() => svara(200, { choices: [{ message: { content: `\`\`\`json\n${JSON.stringify(svar)}\n\`\`\`` } }] }), server.troghet || 0)

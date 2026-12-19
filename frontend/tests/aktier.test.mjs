@@ -226,6 +226,13 @@ await test('kassan: bara bolag som bränner pengar får en slutdag', () => {
   assert.deepEqual([P.kassaManader(null), P.kassaManader({ kassa: 5 })], [null, null])
 })
 
+await test('volymen: vilka dagar den kom på nämns bara när den ökat', () => {
+  const u = (volymNu) => P.kursUnderlag({ kurs: 5, relVolym: 1.1, volymNu, volymUpp: 24 })
+  assert.ok(u(0.7).includes('två veckorna: 30 % lägre än månaderna innan') && !u(0.7).includes('24 %'), u(0.7))
+  assert.ok(u(1.8).includes('1,8 gånger så hög som månaderna innan, och 24 % av den kom på dagar då kursen steg'))
+  assert.ok(u(1).includes('ungefär som månaderna innan') && u(1).includes('senaste dagen: ungefär som vanligt'))
+})
+
 await test('bolagets siffror blir begripliga', () => {
   const u = P.bolagsUnderlag({ valuta: 'USD', bransch: 'Sol', borsvarde: 7e6, omsattning: 337e3, tillvaxt: 5.143, netto: -7.9e6, marginal: -23.4, rorelsekassa: -7.1e6, kassaflode: -3.4e6, kassa: 12.991e6, skuld: 965073 })
   for (const t of ['337 000 dollar, alltså nästan ingenting', 'säger lite', 'Förlust senaste året: 7,9 miljoner', '23 gånger så stor', 'räcker ungefär 22 månader', 'större än hela börsvärdet', '965 000 dollar']) assert.ok(u.includes(t), `${t}\n${u}`)
@@ -276,6 +283,8 @@ process.env.AKTIER_DATA_DIR = mapp
 process.env.GROQ_URL = `http://127.0.0.1:${yahoo.address().port}/groq`
 process.env.GEMINI_URL = `http://127.0.0.1:${yahoo.address().port}/gemini`
 process.env.SEC_URL = `http://127.0.0.1:${yahoo.address().port}`
+process.env.SEC_KONTAKT = 'jag@example.com'
+process.env.GEMINI_PAUSER = '5,10'
 for (const k of ['GROQ_API_KEY', 'GROQ_MODEL', 'GROQ_MODEL_LITEN', 'GEMINI_API_KEY', 'GEMINI_MODEL']) delete process.env[k]
 const express = createRequire(new URL('../../backend/package.json', import.meta.url))('express')
 const { default: router, dagligtFacit } = await import('../../backend/src/routes/aktier.js')
@@ -483,8 +492,8 @@ await test('ett bolag på väg att dö får avstå, med citatet ur SEC-rapporten
   assert.deepEqual([r.rapport.typ, r.rapport.datum, r.rapport.lank], ['10-Q', '2026-11-06', 'https://www.sec.gov/Archives/edgar/data/77/000119312526451929/solx-10q.htm'])
   const u = Object.fromEntries(yahoo.anrop.map((x) => [x.roll, x.underlag]))
   for (const roll of ['Bolagsagenten', 'Skeptikern', 'Chefen']) assert.ok(u[roll].includes('VARNING: I sin senaste rapport') && u[roll].includes('23 gånger'), roll)
-  assert.ok(!u.Kursagenten.includes('VARNING') && u.Kursagenten.includes('under 1 dollar') && /två veckorna: högre än månaderna innan \(1,\d gånger\)/.test(u.Kursagenten), u.Kursagenten)
-  assert.ok(yahoo.sec.every(([, ua]) => /^vtrapp .+@.+/.test(ua)))
+  assert.ok(!u.Kursagenten.includes('VARNING') && u.Kursagenten.includes('under 1 dollar') && /två veckorna: 1,\d gånger så hög som månaderna innan, och \d+ % av den/.test(u.Kursagenten), u.Kursagenten)
+  assert.ok(yahoo.sec.every(([, ua]) => ua === 'vtrapp jag@example.com'))
   // En läst rapport hämtas inte igen
   const lasningar = () => yahoo.sec.filter(([p]) => p.endsWith('.htm')).length
   const fore = lasningar()
@@ -500,16 +509,25 @@ await test('standardtext hos SEC ger ingen varning, och är SEC nere fortsätter
   yahoo.secNere = true
   await api('POST', 'panel/NERAT', { igen: true })
   ;({ resultat: r } = await vantaPanel('NERAT'))
-  assert.deepEqual([r.rapport, r.rapporter.length], [{ fel: true }, 4])
+  assert.deepEqual([Object.keys(r.rapport), r.rapporter.length], [['fel'], 4])
+  assert.match(r.rapport.fel, /nekade.*SEC_KONTAKT/)
   yahoo.secNere = false
+  // Utan mejladress frågar vi inte alls
+  delete process.env.SEC_KONTAKT
+  const fore = yahoo.sec.length
+  await api('POST', 'panel/NERAT', { igen: true })
+  ;({ resultat: r } = await vantaPanel('NERAT'))
+  assert.match(r.rapport.fel, /SEC_KONTAKT saknas/)
+  assert.equal(yahoo.sec.length, fore)
+  process.env.SEC_KONTAKT = 'jag@example.com'
 })
 
 await test('med Gemini-nyckel går Skeptikern och Chefen dit, med Groq som reserv', async () => {
   process.env.GEMINI_API_KEY = 'test'
   const kvot = (id) => JSON.stringify([{ error: { code: 429, status: 'RESOURCE_EXHAUSTED', details: [{ violations: [{ quotaId: `GenerateRequests${id}PerProjectPerModel-FreeTier` }] }] } }])
-  const granska = async (fel) => {
+  const granska = async (fel, overlast = 0) => {
     yahoo.anrop = []
-    yahoo.gemini = { fel }
+    yahoo.gemini = { fel, overlast }
     await api('POST', 'panel/UPPAT', { igen: true })
     const p = await vantaPanel('UPPAT')
     assert.equal(p.status, 'klar', p.fel)
@@ -521,6 +539,15 @@ await test('med Gemini-nyckel går Skeptikern och Chefen dit, med Groq som reser
   assert.ok(yahoo.anrop.filter((x) => x.tjanst !== 'Gemini').every((x) => x.modell.includes('20b')) && yahoo.anrop.length === 5)
   assert.equal(yahoo.anrop.at(-1).tank, 'high')
   assert.equal(g.r.bast, 'veckor', 'svaret är detsamma fast det låg i ett kodblock')
+
+  // Överbelastad två gånger: tredje försöket går igenom, och det räknas inte som reserv
+  g = await granska(undefined, 2)
+  assert.deepEqual(g.modeller, Array(4).fill('gemini-4-hydrogen'))
+  assert.deepEqual([g.r.av, g.r.rapporter[3].av], Array(2).fill({ tjanst: 'Gemini', modell: 'gemini-4-hydrogen' }))
+  // Överbelastad hela tiden: nästa tar över, men Chefen får också försöka
+  g = await granska(undefined, 99)
+  assert.deepEqual(g.modeller, [0, 1].flatMap(() => [...Array(3).fill('gemini-4-hydrogen'), 'gemini-3.8-flash']))
+  assert.equal(g.r.av.byte, 'gemini-4-hydrogen var överbelastad')
 
   // Dagskvoten slut på den första: nästa modell tar över, och den första får vara i fred
   g = await granska({ 'gemini-4-hydrogen': [429, kvot('PerDay')] })

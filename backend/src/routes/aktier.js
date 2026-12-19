@@ -264,14 +264,14 @@ let panelKo = Promise.resolve(); // en aktie i taget, annars räcker inte Groqs 
 const FARSK_MS = 30 * 60_000;
 
 // Bolagets senaste rapport hos SEC. Ett bolag som tjänar pengar behöver inte kollas.
-// { fel: true } = gick inte att läsa, null = finns inget att läsa.
+// { fel } = därför gick den inte att läsa, null = finns inget att läsa.
 async function rapporten(symbol, bolag) {
   if (bolag?.netto > 0 && bolag.kassaflode > 0) return null;
   try {
     return await kollaRapport(symbol);
   } catch (err) {
     console.warn(`[aktier] SEC-rapporten för ${symbol}:`, err.message);
-    return { fel: true };
+    return { fel: err.message };
   }
 }
 
