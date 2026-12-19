@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { Pencil, Plus, X } from 'lucide-react';
 import { dag, kurs, tal } from './format.js';
-import { AvanzaKnapp, FALT, Knapp, Procent } from './ui.jsx';
+import { AvanzaKnapp, FALT, Knapp, Procent, SparaLank } from './ui.jsx';
 import { Panel, Sparkline, Tom } from '../wow/ui.jsx';
 
 function Formular({ etikett, platshallare, knapp, onSkicka, rensa = true, start = '', children, ...falt }) {
@@ -52,6 +52,7 @@ function Ratta({ rad, ratta, sparaLank, stang }) {
 
 function Agd({ rad, dagText, salj, ratta, sparaLank }) {
   const [andrar, setAndrar] = useState(false);
+  const [letar, setLetar] = useState(false);
   const [upptagen, setUpptagen] = useState(false);
   return (
     <li className="flex flex-col gap-3 border-t border-ink-line py-4 first:border-0 first:pt-0 last:pb-0">
@@ -77,13 +78,37 @@ function Agd({ rad, dagText, salj, ratta, sparaLank }) {
           >
             Jag sålde
           </Knapp>
-          <AvanzaKnapp rad={rad} className="flex-1 sm:flex-none" />
+          <AvanzaKnapp rad={rad} onSok={() => setLetar(true)} className="flex-1 sm:flex-none" />
           <Knapp stil="tyst" className="!px-3" aria-expanded={andrar} aria-label={`Ändra köpet av ${rad.symbol}`} onClick={() => setAndrar(!andrar)}>
             <Pencil className="h-4 w-4" aria-hidden="true" />
           </Knapp>
         </div>
       </div>
+      {letar && !rad.harLank && !andrar && <SparaLank rad={rad} sparaLank={sparaLank} stang={() => setLetar(false)} />}
       {andrar && <Ratta rad={rad} ratta={ratta} sparaLank={sparaLank} stang={() => setAndrar(false)} />}
+    </li>
+  );
+}
+
+function Foljd({ rad: r, kop, slutaFolja, sparaLank }) {
+  const [letar, setLetar] = useState(false);
+  return (
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ink-line py-3 first:border-0 first:pt-0 last:pb-0">
+      <div className="min-w-0 flex-[1_1_120px]">
+        <p className="font-medium text-white">{r.symbol}</p>
+        <p className="truncate text-[13px] text-gray-400">{r.namn}</p>
+      </div>
+      <span className="hidden md:block"><Sparkline varden={r.tal?.kurva} etikett={`${r.symbol} senaste tre månaderna`} /></span>
+      <div className="tabular w-24 text-right text-sm">
+        <p className="text-gray-100">{kurs(r.tal?.kurs, r.valuta)}</p>
+        <Procent x={r.tal?.idag ?? null} />
+      </div>
+      <div className="flex w-full gap-2 sm:w-auto">
+        <Knapp className="flex-1 !px-3 sm:flex-none" onClick={() => kop(r.symbol)}>Jag köpte</Knapp>
+        <AvanzaKnapp rad={r} onSok={() => setLetar(true)} className="flex-1 !px-3 sm:min-w-[148px] sm:flex-none" />
+        <Knapp stil="tyst" className="!px-3" aria-label={`Sluta följa ${r.symbol}`} onClick={() => slutaFolja(r.symbol)}><X className="h-4 w-4" aria-hidden="true" /></Knapp>
+      </div>
+      {letar && !r.harLank && <SparaLank rad={r} sparaLank={sparaLank} stang={() => setLetar(false)} />}
     </li>
   );
 }
@@ -111,24 +136,7 @@ export default function Mina({ data, kop, salj, ratta, folj, slutaFolja, sparaLa
         </Formular>
         {data.foljer.length ? (
           <ul className="flex flex-col">
-            {data.foljer.map((r) => (
-              <li key={r.symbol} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-ink-line py-3 first:border-0 first:pt-0 last:pb-0">
-                <div className="min-w-0 flex-[1_1_120px]">
-                  <p className="font-medium text-white">{r.symbol}</p>
-                  <p className="truncate text-[13px] text-gray-400">{r.namn}</p>
-                </div>
-                <span className="hidden md:block"><Sparkline varden={r.tal?.kurva} etikett={`${r.symbol} senaste tre månaderna`} /></span>
-                <div className="tabular w-24 text-right text-sm">
-                  <p className="text-gray-100">{kurs(r.tal?.kurs, r.valuta)}</p>
-                  <Procent x={r.tal?.idag ?? null} />
-                </div>
-                <div className="flex w-full gap-2 sm:w-auto">
-                  <Knapp className="flex-1 sm:flex-none" onClick={() => kop(r.symbol)}>Jag köpte</Knapp>
-                  <AvanzaKnapp rad={r} className="flex-1 sm:flex-none" />
-                  <Knapp stil="tyst" className="!px-3" aria-label={`Sluta följa ${r.symbol}`} onClick={() => slutaFolja(r.symbol)}><X className="h-4 w-4" aria-hidden="true" /></Knapp>
-                </div>
-              </li>
-            ))}
+            {data.foljer.map((r) => <Foljd key={r.symbol} rad={r} kop={kop} slutaFolja={slutaFolja} sparaLank={sparaLank} />)}
           </ul>
         ) : (
           <Tom>Du följer inga aktier än.</Tom>

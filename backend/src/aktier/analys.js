@@ -217,5 +217,22 @@ export function rensaAvanzaLank(text) {
   return `https://www.avanza.se${u.pathname}`;
 }
 
-export const avanzaLank = (symbol, sparade = {}) =>
-  sparade[symbol] || `https://www.avanza.se/sok.html?query=${encodeURIComponent(symbol)}`;
+// Avanzas nummer på några aktier, så att länken går rakt till aktien från början.
+export const AVANZA_NUMMER = { ASTS: 1211629, PANW: 365155 };
+
+export const direktLank = (symbol, sparade = {}) =>
+  sparade[symbol] || (AVANZA_NUMMER[symbol] ? `https://www.avanza.se/aktier/om-aktien.html/${AVANZA_NUMMER[symbol]}` : null);
+
+// "Tenable Holdings, Inc." -> "Tenable". Samma korta namn som Avanza brukar använda.
+export const rentNamn = (namn) => String(namn || '')
+  .replace(/[^\p{L}\p{N}&.\- ]/gu, ' ')
+  .replace(/\s+(Inc|Incorporated|Corp|Corporation|Co|Company|Ltd|Limited|Holdings|PLC|N\.V|S\.A)\b\.?/gi, '')
+  .replace(/\s+/g, ' ')
+  .trim();
+
+// Utan sparad länk: Avanzas söksida. Den struntar i sökord i adressen, så sidan
+// kopierar bolagsnamnet åt en i stället (sokord), klart att klistra in.
+export const avanzaFalt = (symbol, sparade = {}, namn = '') => {
+  const direkt = direktLank(symbol, sparade);
+  return { avanza: direkt || 'https://www.avanza.se/sok.html', harLank: Boolean(direkt), sokord: rentNamn(namn) || symbol };
+};

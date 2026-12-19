@@ -1,7 +1,7 @@
 import express from 'express';
 import { randomUUID } from 'crypto';
 import {
-  avanzaLank, bedom, borsdag, facit, kursEfter, lasSymboler, marknadslage, nyckeltal, rensaAvanzaLank, resultat, SYMBOL, valjKandidater,
+  avanzaFalt, bedom, borsdag, facit, kursEfter, lasSymboler, marknadslage, nyckeltal, rensaAvanzaLank, resultat, SYMBOL, valjKandidater,
 } from '../aktier/analys.js';
 import { lager, spara } from '../aktier/lager.js';
 import { EGEN_LISTA, hamtaChart, hamtaFlera, hamtaLista, hamtaNyheter } from '../aktier/yahoo.js';
@@ -46,13 +46,13 @@ async function oversikt() {
   const [charts, spy, usdsek] = await Promise.all([hamtaFlera(symboler), index(), dollar()]);
   const rad = (symbol, extra = {}) => {
     const c = charts.get(symbol);
+    const namn = c?.namn || extra.namn || symbol;
     return {
       symbol,
-      namn: c?.namn || extra.namn || symbol,
+      namn,
       valuta: c?.valuta || extra.valuta || 'USD',
       tal: c ? nyckeltal(c) : null,
-      avanza: avanzaLank(symbol, lager.avanza),
-      harLank: Boolean(lager.avanza[symbol]),
+      ...avanzaFalt(symbol, lager.avanza, namn),
     };
   };
   const agda = new Set(lager.innehav.map((x) => x.symbol));
@@ -255,8 +255,7 @@ const skannatEfter = (spy) => Boolean(skanning.data && spy?.session && skanning.
 function medLage(r) {
   return {
     ...r,
-    avanza: avanzaLank(r.symbol, lager.avanza),
-    harLank: Boolean(lager.avanza[r.symbol]),
+    ...avanzaFalt(r.symbol, lager.avanza, r.namn),
     ager: lager.innehav.some((x) => x.symbol === r.symbol),
     foljer: lager.foljer.includes(r.symbol),
   };
