@@ -49,8 +49,10 @@ så första gången öppnas deras sök och du klistrar in aktiens länk. Den spa
   bolagets senaste rapport hos SEC, USA:s finansinspektion (`backend/src/aktier/sec.js`). SEC
   kräver en mejladress till den som frågar: lägg den i `SEC_KONTAKT` i `backend/.env`.
 - Panelen kräver `GROQ_API_KEY` i `backend/.env` (gratis hos Groq). Finns också `GEMINI_API_KEY`
-  går Skeptikern och Chefen på Gemini, med Groq som reserv när dagens gratiskvot är slut
-  (`backend/src/aktier/ai.js`). Längst ner i svaret står vilken modell det blev.
+  går alla på Gemini, med Groq som sista reserv (`backend/src/aktier/ai.js`). Längst ner i
+  svaret står vilken modell det blev.
+- Prova panelen på flera aktier och få allt som text, utan att något sparas på sajten:
+  `cd ~/vtrapp/backend && node src/aktier/prov.js ASTI PANW ASTS`
 - Panelen granskar kvällens fem förslag av sig själv, och *Facit* visar om dess ja är värda något.
 
 Titta på fliken utan internet med låtsaskurser: se kommentaren överst i

@@ -1,20 +1,22 @@
-// Pratar med AI-modellerna. Nyhets-, Bolags- och Kursagenten går på Groq. Skeptikern och
-// Chefen har det svåraste jobbet och går på Gemini om GEMINI_API_KEY finns i backend/.env,
-// med Groq som reserv. Utan Gemini-nyckel går allt på Groq. Kräver GROQ_API_KEY.
+// Pratar med AI-modellerna. Finns GEMINI_API_KEY i backend/.env går alla på Gemini, med
+// Groq som sista reserv: Skeptikern och Chefen har det svåraste jobbet och får de bästa
+// modellerna, de andra tre den lilla. Utan Gemini-nyckel går allt på Groq. Kräver GROQ_API_KEY.
 
 export const aiPa = () => Boolean(process.env.GROQ_API_KEY);
 
 const GROQ_URL = () => process.env.GROQ_URL || 'https://api.groq.com/openai/v1/chat/completions';
 const GEMINI_URL = () => process.env.GEMINI_URL || 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
-// Gratiskvoten räknas per modell, runt 20 anrop om dagen. När den första är slut tar nästa vid.
-const GEMINI_MODELLER = () => (process.env.GEMINI_MODEL || 'gemini-4-hydrogen,gemini-3.8-flash').split(',').map((m) => m.trim()).filter(Boolean);
+// Gratiskvoten räknas per modell: runt 20 anrop om dagen för de två bästa och 500 för den
+// lilla. När en är slut tar nästa vid.
+const lista = (s) => s.split(',').map((m) => m.trim()).filter(Boolean);
+const LITEN = () => lista(process.env.GEMINI_MODEL_LITEN || 'gemini-3.5-flash-lite');
+const STOR = () => lista(process.env.GEMINI_MODEL || 'gemini-4-hydrogen,gemini-3.8-flash');
 
-// Vilka modeller som ska provas, i tur och ordning. Groq räknar också kvoten per modell,
-// därför går de tre första agenterna på den lilla.
+// Vilka modeller som ska provas, i tur och ordning. Groq räknar också kvoten per modell.
 export function kedja(niva) {
-  if (niva === 'liten') return [{ tjanst: 'Groq', modell: process.env.GROQ_MODEL_LITEN || 'openai/gpt-oss-20b' }];
-  const groq = { tjanst: 'Groq', modell: process.env.GROQ_MODEL || 'openai/gpt-oss-120b' };
-  return [...(process.env.GEMINI_API_KEY ? GEMINI_MODELLER().map((modell) => ({ tjanst: 'Gemini', modell })) : []), groq];
+  const groq = niva === 'liten' ? process.env.GROQ_MODEL_LITEN || 'openai/gpt-oss-20b' : process.env.GROQ_MODEL || 'openai/gpt-oss-120b';
+  const geminis = !process.env.GEMINI_API_KEY ? [] : niva === 'liten' ? LITEN() : [...STOR(), ...LITEN()];
+  return [...geminis.map((modell) => ({ tjanst: 'Gemini', modell })), { tjanst: 'Groq', modell: groq }];
 }
 
 const sov = (ms) => new Promise((k) => setTimeout(k, ms));
@@ -84,7 +86,8 @@ async function gemini({ modell, system, underlag }) {
         body: JSON.stringify({
           model: modell,
           // Tillval. Säger Google nej till dem provar vi en gång utan.
-          ...(i === 1 && { reasoning_effort: 'high', response_format: { type: 'json_object' } }),
+          // På 'high' hinner de ofta inte svara i tid när det är mycket att göra.
+          ...(i === 1 && { reasoning_effort: 'medium', response_format: { type: 'json_object' } }),
           messages: [{ role: 'system', content: system }, { role: 'user', content: underlag }],
         }),
         signal: AbortSignal.timeout(Number(process.env.GEMINI_TIMEOUT_MS) || 45_000),
@@ -122,23 +125,27 @@ const vilar = new Map(); // modell eller tjänst -> { till, text }
 export const glomVila = () => vilar.clear(); // för testerna
 const vilan = (k) => [vilar.get(k.tjanst), vilar.get(k.modell)].find((v) => v?.till > Date.now());
 
-const sist = new Map(); // modell -> löfte för anropet före, så att de går ett i taget
+// Groqs kvot per minut är liten, så där går anropen ett i taget.
+const sist = new Map(); // modell -> löfte för anropet före
 function iTur(modell, fn) {
   const lofte = (sist.get(modell) || Promise.resolve()).catch(() => {}).then(fn);
   sist.set(modell, lofte);
   return lofte;
 }
 
-// Ger { svar, av }. av säger vilken modell som svarade, och varför om det blev reserven.
+// Ger { svar, av }. av säger vilken modell som svarade, hur lång tid det tog, och varför om
+// det blev reserven.
 export async function fraga({ niva, ...allt }) {
   const alla = kedja(niva);
   let byte = null;
+  const start = Date.now();
   for (const k of alla) {
     const vila = k.tjanst === 'Gemini' && vilan(k);
     if (vila) { byte = vila.text; continue; }
     try {
-      const svar = await iTur(k.modell, () => (k.tjanst === 'Gemini' ? gemini : groq)({ ...allt, modell: k.modell }));
-      return { svar, av: { ...k, ...(byte && { byte }) } };
+      const anrop = { ...allt, modell: k.modell };
+      const svar = await (k.tjanst === 'Gemini' ? gemini(anrop) : iTur(k.modell, () => groq(anrop)));
+      return { svar, av: { ...k, ms: Date.now() - start, ...(byte && { byte }) } };
     } catch (err) {
       if (k.tjanst !== 'Gemini') throw err; // Groq ligger alltid sist
       console.warn(`[aktier] ${k.modell}: ${err.message}`);

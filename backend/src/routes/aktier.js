@@ -4,10 +4,10 @@ import {
   avanzaFalt, bedom, borsdag, facit, kursEfter, lasSymboler, marknadslage, nyckeltal, rensaAvanzaLank, resultat, SYMBOL, valjKandidater,
 } from '../aktier/analys.js';
 import { lager, spara } from '../aktier/lager.js';
-import { EGEN_LISTA, hamtaBolag, hamtaChart, hamtaFlera, hamtaLista, hamtaNyheter } from '../aktier/yahoo.js';
+import { EGEN_LISTA, hamtaChart, hamtaFlera, hamtaLista, hamtaNyheter } from '../aktier/yahoo.js';
 import { aiPa } from '../aktier/ai.js';
-import { kollaRapport } from '../aktier/sec.js';
-import { korPanel, slutsats } from '../aktier/panel.js';
+import { granskaAktie } from '../aktier/granska.js';
+import { slutsats } from '../aktier/panel.js';
 import { byggDiscord } from '../aktier/discord.js';
 
 // Aktier-fliken. Läser kurser från Yahoo och sparar vad du säger att du köpt.
@@ -263,31 +263,8 @@ const fel_ = new Map(); // symbol -> senaste felet, tills någon försöker igen
 let panelKo = Promise.resolve(); // en aktie i taget, annars räcker inte Groqs gratiskvot
 const FARSK_MS = 30 * 60_000;
 
-// Bolagets senaste rapport hos SEC. Ett bolag som tjänar pengar behöver inte kollas.
-// { fel } = därför gick den inte att läsa, null = finns inget att läsa.
-async function rapporten(symbol, bolag) {
-  if (bolag?.netto > 0 && bolag.kassaflode > 0) return null;
-  try {
-    return await kollaRapport(symbol);
-  } catch (err) {
-    console.warn(`[aktier] SEC-rapporten för ${symbol}:`, err.message);
-    return { fel: err.message };
-  }
-}
-
 async function granska(symbol, steg) {
-  const bolaget = hamtaBolag(symbol).catch((err) => { console.warn(`[aktier] inga bolagssiffror för ${symbol}:`, err.message); return null; });
-  const [c, bolag, rapport, nyheter] = await Promise.all([
-    hamtaChart(symbol),
-    bolaget,
-    bolaget.then((b) => rapporten(symbol, b)),
-    hamtaNyheter(symbol, 8).catch(() => []),
-  ]);
-  const tal = nyckeltal(c);
-  const resultat_ = await korPanel(
-    { symbol, namn: c.namn, valuta: c.valuta, tal, bedomning: bedom(tal), bolag, rapport, nyheter },
-    (id, rapport) => { steg[id] = rapport; },
-  );
+  const { resultat: resultat_ } = await granskaAktie(symbol, (id, rapport) => { steg[id] = rapport; });
   lager.panel[symbol] = resultat_;
   // Spara de 60 senaste
   const gamla = Object.values(lager.panel).sort((a, b) => b.tid - a.tid).slice(60);

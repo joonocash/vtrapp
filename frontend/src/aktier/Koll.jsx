@@ -83,7 +83,7 @@ function Agent({ agent, rapport, jobbar }) {
           {rapport && !rapport.fel && !rapport.saknas && (
             <span className="text-[13px]" style={{ color: betygFarg(rapport) }}>{rapport.allvar ? ALLVAR[rapport.allvar] : BETYG[rapport.betyg]}</span>
           )}
-          {rapport?.varning && <span className="inline-flex items-center gap-1 text-[13px] text-[#fca5a5]"><TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" /> varning</span>}
+          {rapport?.varning && <span className="inline-flex items-center gap-1 text-[13px] text-[#fca5a5]"><TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" /> varning{typeof rapport.varning === 'string' && `: ${rapport.varning}`}</span>}
         </p>
         <p className={`text-sm ${rapport && !rapport.fel ? 'text-gray-200' : 'text-gray-400'}`}>
           {rapport ? (rapport.fel ? `Kunde inte svara: ${rapport.fel}` : rapport.text) : agent.ser}
@@ -133,17 +133,18 @@ function Rapport({ rapport: r }) {
   );
 }
 
-// "openai/gpt-oss-120b" -> "gpt-oss-120b"
-const modellnamn = (av) => `${av.modell.split('/').pop()} (${av.tjanst})`;
+const ochLista = (a) => (a.length > 1 ? `${a.slice(0, -1).join(', ')} och ${a.at(-1)}` : a[0]);
 
+// "Nyhetsagenten och Bolagsagenten: gemini-3.5-flash-lite. Chefen: gpt-oss-120b."
 function VemSvarade({ r }) {
-  const skeptiker = r.rapporter.find((x) => x.id === 'skeptiker')?.av;
   if (!r.av) return null;
-  const samma = !skeptiker || skeptiker.modell === r.av.modell;
-  const byte = r.av.byte || skeptiker?.byte;
+  const svar = [...r.rapporter.filter((x) => x.av).map((x) => [x.namn, x.av]), ['Chefen', r.av]];
+  const modeller = [...new Set(svar.map(([, av]) => av.modell))];
+  const byten = [...new Set(svar.map(([, av]) => av.byte).filter(Boolean))];
   return (
-    <p className="text-[13px] text-gray-400">
-      {samma ? `Skeptikern och Chefen kördes på ${modellnamn(r.av)}.` : `Skeptikern kördes på ${modellnamn(skeptiker)} och Chefen på ${modellnamn(r.av)}.`}{byte && ` ${byte}, så en reserv tog över.`}
+    <p className="break-words text-[13px] text-gray-400">
+      {modeller.map((m) => `${ochLista(svar.filter(([, av]) => av.modell === m).map(([namn]) => namn))}: ${m.split('/').pop()}.`).join(' ')}
+      {byten.length > 0 && ` ${ochLista(byten)}, så en reserv tog över.`}
     </p>
   );
 }
