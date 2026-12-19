@@ -58,13 +58,13 @@ function Toppbar({ aktiv }) {
                     href={`#/${app.id}`}
                     data-tab={app.namn}
                     aria-current={ar ? 'page' : undefined}
-                    className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-colors lg:px-3.5 ${
+                    className={`flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors lg:px-3 xl:px-3.5 ${
                       ar
                         ? 'bg-white/10 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
                         : 'text-gray-400 hover:bg-white/[0.04] hover:text-gray-100'
                     }`}
                   >
-                    <Ikon className={`h-4 w-4 ${ar ? 'text-accent' : ''}`} strokeWidth={2.2} aria-hidden="true" />
+                    <Ikon className={`hidden h-4 w-4 lg:block ${ar ? 'text-accent' : ''}`} strokeWidth={2.2} aria-hidden="true" />
                     {app.namn}
                   </a>
                 </li>
