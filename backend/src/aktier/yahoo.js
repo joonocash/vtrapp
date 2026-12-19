@@ -1,0 +1,144 @@
+// Hämtar kurser, nyheter och USA-listor från Yahoo Finance.
+//
+// Yahoos API är inofficiellt och kan ändras. Därför:
+//   kurser     samma adress som n8n-flödet redan använder, inget extra krävs
+//   listor     biblioteket yahoo-finance2 (klarar Yahoos cookie- och samtyckessida).
+//              Laddas först när det behövs, så att resten av sajten aldrig går ner av det.
+//              Går det inte används vår egen lista med stora USA-bolag.
+
+import { lasChart } from './analys.js';
+
+const BASER = process.env.AKTIER_YAHOO_URL
+  ? [process.env.AKTIER_YAHOO_URL]
+  : ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
+const TIMEOUT_MS = 12000;
+
+// Stora, välhandlade USA-bolag. Används alltid som komplement till Yahoos listor,
+// så att även aktier som stiger lugnt och stadigt kommer med.
+export const EGEN_LISTA = (
+  'AAPL MSFT NVDA AMZN GOOGL META AVGO TSLA AMD NFLX CRM ORCL ADBE NOW PANW CRWD SNOW PLTR SHOP UBER ABNB COIN ' +
+  'HOOD SOFI MU ARM MRVL ANET QCOM LRCX AMAT KLAC INTC DDOG NET ZS RKLB IONQ CAT DE GE GEV VST CEG FSLR LLY ISRG ' +
+  'VRTX REGN MRNA JPM GS V MA AXP WMT COST HD MCD KO'
+).split(' ');
+
+// Högst `max` anrop åt gången. Skannern har en egen kö, så att dina egna aktier
+// inte behöver vänta på att hundra andra ska hämtas.
+function nyKo(max) {
+  let aktiva = 0;
+  const vantar = [];
+  return async (fn) => {
+    if (aktiva >= max) await new Promise((klar) => vantar.push(klar));
+    else aktiva += 1;
+    try {
+      return await fn();
+    } finally {
+      // Lämna över platsen till nästa i kön, eller släpp den
+      if (vantar.length) vantar.shift()();
+      else aktiva -= 1;
+    }
+  };
+}
+const snabbKo = nyKo(5);
+const lugnKo = nyKo(4);
+
+async function hamtaJson(sokvag) {
+  let senaste;
+  for (const bas of BASER) {
+    try {
+      const r = await fetch(`${bas}${sokvag}`, {
+        headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (r.status === 404) {
+        const fel = new Error('Aktien finns inte hos Yahoo');
+        fel.status = 404;
+        throw fel;
+      }
+      if (!r.ok) throw new Error(`Yahoo svarade ${r.status}`);
+      return await r.json();
+    } catch (err) {
+      if (err.status === 404) throw err;
+      senaste = err;
+    }
+  }
+  throw senaste;
+}
+
+const cache = new Map(); // nyckel -> { tid, lofte }
+function cachad(nyckel, ttl, fn, ko = snabbKo) {
+  const c = cache.get(nyckel);
+  if (c && Date.now() - c.tid < ttl) return c.lofte;
+  const lofte = ko(fn);
+  cache.set(nyckel, { tid: Date.now(), lofte });
+  lofte.catch(() => cache.delete(nyckel)); // spara aldrig ett fel
+  return lofte;
+}
+
+// Släng gammalt en gång i timmen så att minnet inte växer.
+setInterval(() => {
+  for (const [k, v] of cache) if (Date.now() - v.tid > 3600_000) cache.delete(k);
+}, 3600_000).unref();
+
+// Ett års dagskurser plus kursen just nu.
+export const hamtaChart = (symbol, ttl = 60_000, ko = snabbKo) =>
+  cachad(`chart:${symbol}`, ttl, async () =>
+    lasChart(await hamtaJson(`/v8/finance/chart/${encodeURIComponent(symbol)}?range=1y&interval=1d`)), ko);
+
+// Flera på en gång. Aktier som inte går att hämta hoppas över.
+export async function hamtaFlera(symboler, { ttl, lugnt = false } = {}) {
+  const svar = await Promise.allSettled(symboler.map((s) => hamtaChart(s, ttl, lugnt ? lugnKo : snabbKo)));
+  return new Map(svar.flatMap((r, i) => (r.status === 'fulfilled' ? [[symboler[i], r.value]] : [])));
+}
+
+export const hamtaNyheter = (symbol) =>
+  cachad(`nyheter:${symbol}`, 1800_000, async () => {
+    const j = await hamtaJson(`/v1/finance/search?q=${encodeURIComponent(symbol)}&quotesCount=0&newsCount=6`);
+    return (j.news || [])
+      .filter((x) => x.title && /^https:\/\//.test(x.link || ''))
+      .filter((x) => !x.relatedTickers?.length || x.relatedTickers.includes(symbol))
+      .slice(0, 3)
+      .map((x) => ({ rubrik: x.title, kalla: x.publisher || '', lank: x.link, tid: x.providerPublishTime || null }));
+  });
+
+let bibliotek = null;
+async function listaMedBibliotek(id, antal) {
+  if (!bibliotek) {
+    const { default: YahooFinance } = await import('yahoo-finance2');
+    bibliotek = new YahooFinance({ suppressNotices: ['yahooSurvey'] });
+  }
+  const r = await bibliotek.screener({ scrIds: id, count: antal }, undefined, { validateResult: false });
+  return r.quotes;
+}
+
+async function listaUtanBibliotek(id, antal) {
+  const j = await hamtaJson(`/v1/finance/screener/predefined/saved?scrIds=${id}&count=${antal}&formatted=false&region=US&lang=en-US`);
+  return j.finance.result[0].quotes;
+}
+
+const tal = (x) => (x && typeof x === 'object' ? x.raw : x);
+
+// En av Yahoos färdiga listor (day_gainers, most_actives …), rensad från småskräp.
+export function hamtaLista(id, antal = 40) {
+  return cachad(`lista:${id}`, 600_000, async () => {
+    let rader;
+    try {
+      // Biblioteket pratar alltid med riktiga Yahoo, så testerna går förbi det.
+      rader = await (process.env.AKTIER_YAHOO_URL ? listaUtanBibliotek : listaMedBibliotek)(id, antal);
+    } catch (err) {
+      console.warn(`[aktier] listan ${id} gav fel, provar en annan väg:`, err.message);
+      rader = await listaUtanBibliotek(id, antal);
+    }
+    return rader
+      .map((q) => ({
+        symbol: q.symbol,
+        namn: q.shortName || q.longName || q.symbol,
+        typ: q.quoteType,
+        kurs: tal(q.regularMarketPrice),
+        idag: tal(q.regularMarketChangePercent),
+        volym: tal(q.regularMarketVolume),
+        snittvolym: tal(q.averageDailyVolume3Month),
+        borsvarde: tal(q.marketCap),
+      }))
+      .filter((q) => q.typ === 'EQUITY' && q.kurs >= 2 && q.borsvarde >= 300e6);
+  });
+}

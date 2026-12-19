@@ -1,6 +1,6 @@
 # vtrapp
 
-En självhostad sajt med avgångar i realtid för hållplatser i Göteborg (data från Trafiklab), två partyspel, en samling rötspel, kartverktyget Cassie och en WoW-flik.
+En självhostad sajt med avgångar i realtid för hållplatser i Göteborg (data från Trafiklab), två partyspel, en samling rötspel, kartverktyget Cassie, en WoW-flik och en aktieflik.
 
 ![Västtrafik](https://img.shields.io/badge/V%C3%A4sttrafik-API-0071BC)
 ![React](https://img.shields.io/badge/React-18.2.0-61DAFB?logo=react)
@@ -16,6 +16,7 @@ En självhostad sajt med avgångar i realtid för hållplatser i Göteborg (data
 | `#/rotspel` | Rötspel – småspel med topplistor (`#/rotspel/<spel-id>`) | `frontend/src/rotspel/` |
 | `#/cassie` | Cassie – 3D-lastbil längs en riktig rutt, b-roll | `frontend/src/cassie/` |
 | `#/wow` | WoW – gubben, guldet, AH-fynd, prisgrafer, affärer, farmtips, uppgraderingar och yrkesväg från WoW-assistenten (`#/wow/marknad`, `#/wow/affarer`, `#/wow/farm`, `#/wow/gubben`, `#/wow/ah`) | `frontend/src/wow/`, `backend/src/routes/wow.js` |
+| `#/aktier` | Aktier – det du äger och följer, starka USA-aktier och facit (`#/aktier/usa`, `#/aktier/facit`) | `frontend/src/aktier/`, `backend/src/routes/aktier.js`, `backend/src/aktier/` |
 
 Vilken app som visas ligger i adressens hash, så omladdning, bakåtknapp och
 delade länkar landar rätt. Menyn (toppbar på dator, bottenmeny på mobil)
@@ -27,6 +28,22 @@ server. Backend skickar `/api/wow/*` vidare till `http://127.0.0.1:8080/api/wow/
 token och port från `~/wow-assistent/.env`, så inget behöver ställas in. Token når aldrig
 webbläsaren. Ligger assistenten någon annanstans: sätt `WOW_ENV_FILE`, eller `WOW_API_URL` och
 `WOW_API_TOKEN`, i `backend/.env`.
+
+**Aktier-fliken** läser kurser från Yahoo Finance (inofficiellt API, samma som i n8n) och sparar
+det du säger att du köpt i `backend/data/aktier.json`, som inte ligger i git. Den pratar aldrig
+med Avanza: knapparna är vanliga länkar och köpen gör du själv.
+
+- *Jag köpte* sparar kursen just då, *Jag sålde* flyttar aktien till Facit. Båda går att ångra.
+- *USA just nu* poängsätter runt hundra aktier på trend, styrka, närhet till årshögsta och volym.
+  Reglerna ligger i `backend/src/aktier/analys.js` (`bedom`).
+- Efter stängning sparas dagens fem bästa förslag. *Facit* visar hur de gått efter 5 och 20
+  handelsdagar jämfört med S&P 500.
+- n8n hämtar kvällens Discord-text från `GET /api/aktier/discord`.
+- Valfritt: med `GROQ_API_KEY` i `backend/.env` skriver en AI texterna *För* och *Emot* och varnar
+  för dåliga nyheter. Den väljer aldrig aktier.
+
+Titta på fliken utan internet med låtsaskurser: se kommentaren överst i
+`frontend/tests/aktier-yahoo.mjs`.
 
 ## Design
 

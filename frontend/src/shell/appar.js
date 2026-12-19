@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { TramFront, Grid3x3, VenetianMask, Gamepad2, Truck, Swords } from 'lucide-react';
+import { TramFront, Grid3x3, VenetianMask, Gamepad2, Truck, Swords, TrendingUp } from 'lucide-react';
 import DeparturesPage from '../components/DeparturesPage.jsx';
 
 export const SAJTNAMN = 'vtrapp';
@@ -59,6 +59,13 @@ export const APPAR = [
     ikon: Swords,
     bredd: 'normal',
     Komponent: lazy(() => import('../wow/WowPage.jsx')),
+  },
+  {
+    id: 'aktier',
+    namn: 'Aktier',
+    ikon: TrendingUp,
+    bredd: 'normal',
+    Komponent: lazy(() => import('../aktier/AktierPage.jsx')),
   },
 ];
 

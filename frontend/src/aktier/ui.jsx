@@ -1,0 +1,44 @@
+// Byggstenar för Aktier-flikens vyer. Paneler och rutor delas med WoW-fliken.
+import { AlertTriangle, ExternalLink, RefreshCw } from 'lucide-react';
+import { farg, procent } from './format.js';
+
+const BAS = 'inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-medium transition-colors disabled:opacity-50';
+const STIL = {
+  stark: 'bg-accent-strong text-white hover:bg-accent',
+  vanlig: 'bg-ink-high text-gray-100 ring-1 ring-inset ring-ink-line-strong hover:bg-gray-700',
+  tyst: 'px-3 text-gray-300 hover:bg-white/[0.05] hover:text-white',
+};
+
+export function Knapp({ stil = 'vanlig', className = '', ...rest }) {
+  return <button type="button" className={`${BAS} ${STIL[stil]} ${className}`} {...rest} />;
+}
+
+// liten = bara ikonen på mobil, där raden annars blir för trång
+export function AvanzaKnapp({ rad, stil = 'vanlig', liten = false, className = '' }) {
+  return (
+    <a href={rad.avanza} target="_blank" rel="noreferrer" className={`${BAS} ${STIL[stil]} ${className}`} aria-label={`Öppna ${rad.symbol} i Avanza`}>
+      <span className={liten ? 'hidden sm:inline' : undefined}>Avanza</span> <ExternalLink className="h-4 w-4" aria-hidden="true" />
+    </a>
+  );
+}
+
+export function Procent({ x, className = '' }) {
+  return <span className={`tabular ${className}`} style={{ color: farg(x) }}>{procent(x)}</span>;
+}
+
+export const FALT =
+  'min-h-[44px] min-w-0 rounded-lg border border-ink-line-strong bg-ink px-3 text-base text-white placeholder:text-gray-500 focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent sm:text-sm';
+
+export function Fel({ fel, igen }) {
+  return (
+    <div className="panel flex flex-col items-start gap-3 p-6" role="alert">
+      <p className="flex items-center gap-2 font-display text-lg font-semibold text-white">
+        <AlertTriangle className="h-5 w-5 text-[#fb923c]" aria-hidden="true" /> Det gick inte att hämta
+      </p>
+      <p className="text-sm text-gray-300">{fel.message}</p>
+      <Knapp stil="stark" onClick={igen}>
+        <RefreshCw className="h-4 w-4" aria-hidden="true" /> Försök igen
+      </Knapp>
+    </div>
+  );
+}
