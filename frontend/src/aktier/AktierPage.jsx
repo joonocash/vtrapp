@@ -1,6 +1,7 @@
 // Aktier-fliken:
 //   #/aktier          det du äger och följer
 //   #/aktier/usa      vad som rör sig i USA och vilka som ser starka ut
+//   #/aktier/koll/…   AI-panelen granskar en aktie innan man köper
 //   #/aktier/facit    sålda aktier och hur förslagen gått mot S&P 500
 import { useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
@@ -11,6 +12,7 @@ import { Laddar } from '../wow/ui.jsx';
 import Mina from './Mina.jsx';
 import Usa from './Usa.jsx';
 import Facit from './Facit.jsx';
+import Koll from './Koll.jsx';
 
 const DELAR = [
   { id: '', namn: 'Mina aktier' },
@@ -50,7 +52,9 @@ function Besked({ besked, stang }) {
 }
 
 export default function AktierPage({ sub = '' }) {
-  const aktiv = DELAR.some((d) => d.id === sub) ? sub : '';
+  const [del, symbol = ''] = sub.split('/');
+  const koll = del === 'koll' && symbol ? symbol.toUpperCase() : '';
+  const aktiv = koll ? 'usa' : DELAR.some((d) => d.id === del) ? del : '';
   const oversikt = useAktier('oversikt', 60_000);
   const { ladda } = oversikt;
   const [besked, setBesked] = useState(null);
@@ -71,8 +75,8 @@ export default function AktierPage({ sub = '' }) {
     }
   }, [ladda]);
 
-  const kop = useCallback((symbol) => gor(
-    () => anropa('kop', 'POST', { symbol }),
+  const kop = useCallback((ticker, plan) => gor(
+    () => anropa('kop', 'POST', { symbol: ticker, plan }),
     ({ kop: k, oppen }) => ({
       text: `${k.symbol} sparad på ${kurs(k.kurs, k.valuta)}${oppen === false ? ' (senaste kursen, börsen är stängd)' : ''}`,
       angra: () => gor(() => anropa(`innehav/${k.id}`, 'DELETE'), () => ({ text: `Köpet av ${k.symbol} är borttaget` })),
@@ -95,8 +99,8 @@ export default function AktierPage({ sub = '' }) {
       text: [s.tillagda.length && `Följer ${s.tillagda.join(', ')}`, s.saknas.length && `Hittar inte ${s.saknas.join(', ')}`].filter(Boolean).join('. '),
       fel: !s.tillagda.length,
     })),
-    slutaFolja: (symbol) => gor(() => anropa(`folj/${encodeURIComponent(symbol)}`, 'DELETE')),
-    sparaLank: (symbol, lank) => gor(() => anropa(`avanza/${encodeURIComponent(symbol)}`, 'PUT', { lank }), () => ({ text: `Avanza-länken till ${symbol} är sparad` })),
+    slutaFolja: (ticker) => gor(() => anropa(`folj/${encodeURIComponent(ticker)}`, 'DELETE')),
+    sparaLank: (ticker, lank) => gor(() => anropa(`avanza/${encodeURIComponent(ticker)}`, 'PUT', { lank }), () => ({ text: `Avanza-länken till ${ticker} är sparad` })),
   };
 
   return (
@@ -132,7 +136,8 @@ export default function AktierPage({ sub = '' }) {
       ) : (
         <Laddar rader={5} />
       ))}
-      {aktiv === 'usa' && <Usa version={version} {...atgarder} />}
+      {koll && <Koll key={koll} symbol={koll} version={version} {...atgarder} />}
+      {aktiv === 'usa' && !koll && <Usa version={version} {...atgarder} />}
       {aktiv === 'facit' && <Facit version={version} />}
       <Besked besked={besked} stang={stang} />
     </div>

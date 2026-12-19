@@ -34,6 +34,20 @@ function siffror(r) {
   return `\n-# ${delar.join(' · ')}`;
 }
 
+// Vad panelen tyckte att aktien passar för
+export const PASSAR = {
+  veckor: '⏱️ passar några veckor',
+  lang: '🌳 passar ett år eller mer',
+  bada: '⏱️🌳 passar både kort och långt',
+  inget: '✋ panelen avstår',
+};
+function plan(r) {
+  if (!r.plan) return '';
+  const dag_ = `dag ${r.dagar + 1}`;
+  if (r.plan === 'lang') return `\n-# 🌳 Plan: ett år eller mer, ${dag_}`;
+  return r.dagar > 56 ? `\n-# ⏰ Planen var några veckor, nu är det ${dag_}. Dags att bestämma sig?` : `\n-# ⏱️ Plan: några veckor, ${dag_}`;
+}
+
 const MANADER = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
 const datum = (d) => `${Number(d.slice(8))} ${MANADER[Number(d.slice(5, 7)) - 1]}`;
 
@@ -44,7 +58,7 @@ export function byggDiscord({ dag, innehav, foljer, kandidater }) {
   for (const r of innehav) {
     if (!r.tal) { block.push(utan(r)); continue; }
     const sek = r.procentSek != null ? `, ${pct(r.procentSek)} i kronor` : '';
-    block.push(`${rorelse(r.tal.idag)} ${aktie(r)} · ${pris(r)} · **sen köp ${pct(r.procent)}**${sek}${siffror(r)}`);
+    block.push(`${rorelse(r.tal.idag)} ${aktie(r)} · ${pris(r)} · **sen köp ${pct(r.procent)}**${sek}${plan(r)}${siffror(r)}`);
   }
   if (foljer.length) {
     block.push('**👀 Följer**');
@@ -53,9 +67,9 @@ export function byggDiscord({ dag, innehav, foljer, kandidater }) {
   if (kandidater.length) {
     block.push('**🧗 Starka just nu**');
     for (const r of kandidater) {
-      block.push(`${rorelse(r.tal.idag)} ${aktie(r)} · ${pris(r)} · ${r.poang} poäng${r.varning ? ' ⚠️' : ''}\n-# För: ${r.varfor}\n-# Emot: ${r.emot}`);
+      block.push(`${rorelse(r.tal.idag)} ${aktie(r)} · ${pris(r)} · ${r.poang} poäng${r.bast ? ` · ${PASSAR[r.bast]}` : ''}${r.varning ? ' ⚠️' : ''}\n-# För: ${r.varfor}\n-# Emot: ${r.emot}`);
     }
-    block.push('-# Regler och historik, ingen garanti att de stiger.');
+    block.push(`-# ${kandidater.some((r) => r.bast) ? 'Regler, historik och AI' : 'Regler och historik'}, ingen garanti att de stiger.`);
   }
 
   // Dela upp så att varje meddelande får plats, aldrig mitt i en aktie.

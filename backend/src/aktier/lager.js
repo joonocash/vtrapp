@@ -2,14 +2,14 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
-// Köp, sålda aktier, följda aktier och facit. Sparas i backend/data/aktier.json,
+// Köp, sålda aktier, följda aktier, facit och panelens senaste svar. Sparas i backend/data/aktier.json,
 // som ligger i .gitignore och alltså aldrig hamnar på GitHub.
 
 const DIR = process.env.AKTIER_DATA_DIR
   || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data');
 const FIL = path.join(DIR, 'aktier.json');
 
-const TOM = { innehav: [], salda: [], foljer: [], avanza: {}, logg: [] };
+const TOM = { innehav: [], salda: [], foljer: [], avanza: {}, logg: [], panel: {} };
 
 function las() {
   if (!fs.existsSync(FIL)) return structuredClone(TOM);

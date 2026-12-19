@@ -3,6 +3,7 @@
 // titta på Aktier-fliken utan internet:
 //   node frontend/tests/aktier-yahoo.mjs 4599
 //   AKTIER_YAHOO_URL=http://127.0.0.1:4599 AKTIER_DATA_DIR=/tmp/aktier npm run dev:backend
+// Vill du se AI-panelen också: lägg till GROQ_API_KEY=x GROQ_URL=http://127.0.0.1:4599/groq
 import http from 'node:http'
 import { fileURLToPath } from 'node:url'
 
@@ -82,6 +83,37 @@ const rad = (s) => {
     averageDailyVolume3Month: 8e6, marketCap: s === 'SMA' ? 5e7 : 4e9,
   }
 }
+const v = (raw) => ({ raw, fmt: String(raw) })
+export function bolag(symbol) {
+  if (!BOLAG[symbol] || symbol === 'QSX') return null // QSX: inga siffror hos Yahoo
+  const bra = symbol !== 'NERAT'
+  const kurs = chart(symbol).chart.result[0].meta.regularMarketPrice
+  return {
+    assetProfile: { sector: 'Technology', industry: 'Software', longBusinessSummary: `${BOLAG[symbol][0]} säljer program till företag.` },
+    financialData: { currentPrice: v(kurs), revenueGrowth: v(bra ? 0.184 : -0.12), earningsGrowth: v(0.25), profitMargins: v(bra ? 0.117 : -0.35), freeCashflow: v(2.4e8), totalCash: v(5.1e8), totalDebt: v(3.6e8), targetMeanPrice: v(kurs * 1.15), numberOfAnalystOpinions: v(19) },
+    defaultKeyStatistics: { forwardPE: v(27.3), shortPercentOfFloat: v(0.041) },
+    summaryDetail: { marketCap: v(symbol === 'SMA' ? 5e7 : 4e9), priceToSalesTrailing12Months: v(6.8) },
+    calendarEvents: { earnings: { earningsDate: [v(Math.round(Date.now() / 1000) + (symbol === 'LUGN' ? 4 : 47) * DAG)] } },
+  }
+}
+
+// Låtsas-AI: svarar som respektive roll. server.groq styr vad som går fel.
+export function groqSvar(kropp, lage = {}) {
+  const roll = ['Nyhetsagenten', 'Bolagsagenten', 'Kursagenten', 'Skeptikern', 'Chefen'].find((r) => kropp.messages[0].content.includes(`Du är ${r}`))
+  const svar = {
+    Nyhetsagenten: { betyg: 1, text: 'Bolaget har höjt sin prognos för helåret, och det är en bra signal.', varning: false },
+    Bolagsagenten: { betyg: 1, text: 'Försäljningen växer 18,4 % och bolaget går med vinst. Priset är lite högt, men skulderna är små.' },
+    Kursagenten: { betyg: 1, text: 'Trenden är hel och volymen är högre än vanligt. Den ligger nära årshögsta, så en paus vore inte konstig.' },
+    Skeptikern: { allvar: 2, text: 'Priset är redan 6,8 gånger försäljningen. Växer bolaget långsammare än väntat finns det inte mycket som håller emot.' },
+    Chefen: {
+      veckor: { omdome: 'rimligt', text: 'Trenden är stark och nyheterna är bra, så några veckor ser rimligt ut. Räkna med att den svänger.' },
+      lang: { omdome: 'tveksamt', text: 'Bolaget växer och tjänar pengar, men priset är redan högt. Vänta hellre på ett lägre pris.' },
+      andrar: 'Om nästa rapport visar att försäljningen växer långsammare.',
+    },
+  }[roll]
+  return { roll, svar: { ...svar, ...lage[roll] } }
+}
+
 const LISTOR = { day_gainers: ['RAKET', 'SMA', 'UPPAT'], day_losers: ['NERAT', 'QSX'] }
 
 export function startaYahoo(port = 0) {
@@ -92,6 +124,27 @@ export function startaYahoo(port = 0) {
     if (u.pathname.startsWith('/v8/finance/chart/')) {
       const c = chart(decodeURIComponent(u.pathname.split('/').pop()))
       return c ? svara(200, c) : svara(404, { chart: { result: null, error: { code: 'Not Found', description: 'No data found' } } })
+    }
+    if (u.pathname.startsWith('/v10/finance/quoteSummary/')) {
+      const b = bolag(decodeURIComponent(u.pathname.split('/').pop()))
+      return b ? svara(200, { quoteSummary: { result: [b] } }) : svara(404, {})
+    }
+    if (u.pathname === '/groq') {
+      let t = ''
+      req.on('data', (d) => { t += d })
+      req.on('end', () => {
+        const kropp = JSON.parse(t)
+        const lage = server.groq || {}
+        const { roll, svar } = groqSvar(kropp, lage.svar)
+        server.anrop?.push({ roll, modell: kropp.model, underlag: kropp.messages[1].content, system: kropp.messages[0].content })
+        if (lage.kvot > 0) {
+          lage.kvot -= 1
+          return res.writeHead(429, { 'retry-after': String(lage.vanta ?? 1) }).end('{}')
+        }
+        if (lage.nere?.includes(roll)) return svara(403, {})
+        return setTimeout(() => svara(200, { choices: [{ message: { content: lage.trasig?.includes(roll) ? '{"text": "avhugg' : JSON.stringify(svar) } }] }), server.troghet || 0)
+      })
+      return undefined
     }
     if (u.pathname === '/v1/finance/search') {
       const s = u.searchParams.get('q')
@@ -112,5 +165,6 @@ export function startaYahoo(port = 0) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const s = await startaYahoo(Number(process.argv[2]) || 4599)
+  s.troghet = 900 // så att man hinner se agenterna bli klara en i taget
   console.log(`låtsas-Yahoo på http://127.0.0.1:${s.address().port}`)
 }

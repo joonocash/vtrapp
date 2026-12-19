@@ -191,10 +191,10 @@ export function kursEfter(chart, datum, steg, stangd = true) {
   return efter.length >= steg ? efter[steg - 1].c : null;
 }
 
-// Medelvärden för facit: hur gick förslagen jämfört med S&P 500?
-export function facit(logg, falt) {
+// Medelvärden för facit: hur gick förslagen jämfört med S&P 500? `med` väljer ut vilka.
+export function facit(logg, falt, med = () => true) {
   const rader = logg.flatMap((l) => (l.spy && l[falt]?.spy ? l.forslag
-    .filter((f) => l[falt].kurser?.[f.symbol] != null)
+    .filter((f) => med(f) && l[falt].kurser?.[f.symbol] != null)
     .map((f) => ({ aktie: procent(l[falt].kurser[f.symbol], f.kurs), index: procent(l[falt].spy, l.spy) })) : []));
   if (!rader.length) return { antal: 0 };
   return {

@@ -29,6 +29,12 @@ export default function Facit({ version }) {
           <Prov titel="Efter en vecka, i snitt" f={data.vecka} vantar="Kommer efter 5 handelsdagar" />
           <Prov titel="Efter en månad, i snitt" f={data.manad} vantar="Kommer efter 20 handelsdagar" />
         </div>
+        {(data.panelJa.antal > 0 || data.panelNej.antal > 0) && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Prov titel="När panelen sa ja på några veckor, efter en månad" f={data.panelJa} vantar="Inga än" />
+            <Prov titel="När panelen tvekade eller sa nej, efter en månad" f={data.panelNej} vantar="Inga än" />
+          </div>
+        )}
         <p className="text-xs text-gray-400">
           {data.dagar ? `${data.dagar} ${data.dagar === 1 ? 'dag sparad' : 'dagar sparade'}. ` : ''}
           Före avgifter, i dollar. Det behövs några månader innan siffrorna säger något.

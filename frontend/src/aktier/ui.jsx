@@ -1,6 +1,6 @@
 // Byggstenar för Aktier-flikens vyer. Paneler och rutor delas med WoW-fliken.
 import { useState } from 'react';
-import { AlertTriangle, ExternalLink, RefreshCw, Search } from 'lucide-react';
+import { AlertTriangle, ExternalLink, RefreshCw, Search, Users } from 'lucide-react';
 import { farg, procent } from './format.js';
 
 const BAS = 'inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-medium transition-colors disabled:opacity-50';
@@ -45,8 +45,26 @@ export function AvanzaKnapp({ rad, stil = 'vanlig', liten = false, onSok, classN
       className={`${BAS} ${STIL[stil]} ${className}`}
       aria-label={rad.harLank ? `Öppna ${rad.symbol} i Avanza` : `Sök efter ${rad.symbol} hos Avanza`}
     >
-      <span className={liten ? 'hidden sm:inline' : undefined}>{rad.harLank ? 'Avanza' : 'Hitta i Avanza'}</span>
+      <span className={liten ? 'hidden sm:inline' : undefined}>{!rad.harLank && <span className="hidden sm:inline">Hitta i </span>}Avanza</span>
       <Ikon className="h-4 w-4" aria-hidden="true" />
+    </a>
+  );
+}
+
+// Vad panelen tyckte, kort. Samma ord på kort, i listor och i Discord.
+const PASSAR = {
+  veckor: ['Passar några veckor', '#4ade80'],
+  lang: ['Passar ett år eller mer', '#4ade80'],
+  bada: ['Passar kort och långt', '#4ade80'],
+  inget: ['Panelen avstår', '#fca5a5'],
+};
+
+export function KollKnapp({ rad, stil = 'vanlig', bara = false, className = '' }) {
+  const p = rad.panel && PASSAR[rad.panel.bast];
+  return (
+    <a href={`#/aktier/koll/${encodeURIComponent(rad.symbol)}`} className={`${BAS} ${STIL[stil]} ${className}`} aria-label={`Koll innan köp av ${rad.symbol}${p ? `: ${p[0]}` : ''}`}>
+      <Users className="h-4 w-4" aria-hidden="true" style={p && stil !== 'stark' ? { color: p[1] } : undefined} />
+      {!bara && (p ? p[0] : 'Koll innan köp')}
     </a>
   );
 }

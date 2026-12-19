@@ -90,23 +90,27 @@ export async function hamtaFlera(symboler, { ttl, lugnt = false } = {}) {
   return new Map(svar.flatMap((r, i) => (r.status === 'fulfilled' ? [[symboler[i], r.value]] : [])));
 }
 
-export const hamtaNyheter = (symbol) =>
-  cachad(`nyheter:${symbol}`, 1800_000, async () => {
-    const j = await hamtaJson(`/v1/finance/search?q=${encodeURIComponent(symbol)}&quotesCount=0&newsCount=6`);
+export const hamtaNyheter = (symbol, antal = 3) =>
+  cachad(`nyheter:${symbol}:${antal}`, 1800_000, async () => {
+    const j = await hamtaJson(`/v1/finance/search?q=${encodeURIComponent(symbol)}&quotesCount=0&newsCount=${antal * 2}`);
     return (j.news || [])
       .filter((x) => x.title && /^https:\/\//.test(x.link || ''))
       .filter((x) => !x.relatedTickers?.length || x.relatedTickers.includes(symbol))
-      .slice(0, 3)
+      .slice(0, antal)
       .map((x) => ({ rubrik: x.title, kalla: x.publisher || '', lank: x.link, tid: x.providerPublishTime || null }));
   });
 
 let bibliotek = null;
-async function listaMedBibliotek(id, antal) {
+async function yf() {
   if (!bibliotek) {
     const { default: YahooFinance } = await import('yahoo-finance2');
     bibliotek = new YahooFinance({ suppressNotices: ['yahooSurvey'] });
   }
-  const r = await bibliotek.screener({ scrIds: id, count: antal }, undefined, { validateResult: false });
+  return bibliotek;
+}
+
+async function listaMedBibliotek(id, antal) {
+  const r = await (await yf()).screener({ scrIds: id, count: antal }, undefined, { validateResult: false });
   return r.quotes;
 }
 
@@ -142,3 +146,36 @@ export function hamtaLista(id, antal = 40) {
       .filter((q) => q.typ === 'EQUITY' && q.kurs >= 2 && q.borsvarde >= 300e6);
   });
 }
+
+// Bolagets siffror: tillväxt, vinst, skulder, värdering och nästa rapport.
+const MODULER = ['assetProfile', 'financialData', 'defaultKeyStatistics', 'summaryDetail', 'calendarEvents'];
+export const hamtaBolag = (symbol) =>
+  cachad(`bolag:${symbol}`, 6 * 3600_000, async () => {
+    const q = process.env.AKTIER_YAHOO_URL
+      ? (await hamtaJson(`/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=${MODULER.join(',')}`)).quoteSummary.result[0]
+      : await (await yf()).quoteSummary(symbol, { modules: MODULER }, { validateResult: false });
+    const f = q.financialData || {};
+    const n = q.defaultKeyStatistics || {};
+    const d = q.summaryDetail || {};
+    const datum = (q.calendarEvents?.earnings?.earningsDate || [])
+      .map((x) => (x instanceof Date ? x.getTime() : typeof tal(x) === 'number' ? tal(x) * 1000 : Date.parse(x)))
+      .filter((x) => Number.isFinite(x));
+    return {
+      bransch: [q.assetProfile?.sector, q.assetProfile?.industry].filter(Boolean).join(', ') || null,
+      beskrivning: q.assetProfile?.longBusinessSummary?.slice(0, 400) || null,
+      kurs: tal(f.currentPrice),
+      borsvarde: tal(d.marketCap),
+      tillvaxt: tal(f.revenueGrowth),
+      vinsttillvaxt: tal(f.earningsGrowth),
+      marginal: tal(f.profitMargins),
+      kassaflode: tal(f.freeCashflow),
+      kassa: tal(f.totalCash),
+      skuld: tal(f.totalDebt),
+      pe: tal(n.forwardPE) ?? tal(d.forwardPE),
+      ps: tal(d.priceToSalesTrailing12Months),
+      riktkurs: tal(f.targetMeanPrice),
+      analytiker: tal(f.numberOfAnalystOpinions),
+      blankat: tal(n.shortPercentOfFloat),
+      rapport: datum.filter((x) => x > Date.now() - 86_400_000).sort((a, b) => a - b)[0] ?? null,
+    };
+  });

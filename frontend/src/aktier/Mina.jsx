@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { Pencil, Plus, X } from 'lucide-react';
 import { dag, kurs, tal } from './format.js';
-import { AvanzaKnapp, FALT, Knapp, Procent, SparaLank } from './ui.jsx';
+import { AvanzaKnapp, FALT, Knapp, KollKnapp, Procent, SparaLank } from './ui.jsx';
 import { Panel, Sparkline, Tom } from '../wow/ui.jsx';
 
 function Formular({ etikett, platshallare, knapp, onSkicka, rensa = true, start = '', children, ...falt }) {
@@ -30,9 +30,10 @@ function Ratta({ rad, ratta, sparaLank, stang }) {
   const [pris, setPris] = useState(tal(rad.kopkurs).replace(/\u00a0/g, ''));
   const [antal, setAntal] = useState(rad.antal ? String(rad.antal).replace('.', ',') : '');
   const [lank, setLank] = useState(rad.harLank ? rad.avanza : '');
+  const [plan, setPlan] = useState(rad.plan || '');
   const spara = async (e) => {
     e.preventDefault();
-    if (!(await ratta(rad.id, { kurs: pris, antal }))) return;
+    if (!(await ratta(rad.id, { kurs: pris, antal, plan }))) return;
     if (lank.trim() && lank.trim() !== rad.avanza && !(await sparaLank(rad.symbol, lank))) return;
     stang();
   };
@@ -42,6 +43,14 @@ function Ratta({ rad, ratta, sparaLank, stang }) {
       <label className={etikett}>Köpkurs ({rad.valuta})<input inputMode="decimal" value={pris} onChange={(e) => setPris(e.target.value)} className={FALT} /></label>
       <label className={etikett}>Antal (valfritt)<input inputMode="decimal" value={antal} onChange={(e) => setAntal(e.target.value)} className={FALT} /></label>
       <label className={`${etikett} col-span-2 sm:col-span-1`}>Länk till aktien hos Avanza<input inputMode="url" value={lank} onChange={(e) => setLank(e.target.value)} placeholder="https://www.avanza.se/aktier/…" className={FALT} /></label>
+      <label className={`${etikett} col-span-full sm:max-w-xs`}>
+        Hur länge du tänker äga den
+        <select value={plan} onChange={(e) => setPlan(e.target.value)} className={FALT}>
+          <option value="">Ingen plan</option>
+          <option value="veckor">Några veckor</option>
+          <option value="lang">Ett år eller mer</option>
+        </select>
+      </label>
       <div className="col-span-full flex gap-2">
         <Knapp type="submit" stil="stark">Spara</Knapp>
         <Knapp stil="tyst" onClick={stang}>Avbryt</Knapp>
@@ -68,17 +77,19 @@ function Agd({ rad, dagText, salj, ratta, sparaLank }) {
         <dl className="tabular flex w-full flex-wrap gap-x-5 gap-y-1 text-[13px] text-gray-400 md:w-auto md:flex-col md:gap-y-0.5">
           <div className="flex gap-1.5"><dt>Köpt</dt><dd className="text-gray-200">{kurs(rad.kopkurs, rad.valuta)} <span className="text-gray-400">{dag(rad.tid)}</span></dd></div>
           <div className="flex gap-1.5"><dt>Nu</dt><dd className="text-gray-200">{kurs(rad.tal?.kurs, rad.valuta)} <Procent x={rad.tal?.idag ?? null} /> <span className="text-gray-400">{dagText}</span></dd></div>
+          {rad.plan && <div className="flex gap-1.5"><dt>Plan</dt><dd className="text-gray-200">{rad.plan === 'lang' ? 'ett år eller mer' : 'några veckor'} <span className={rad.plan === 'veckor' && rad.dagar > 56 ? 'text-[#fdba74]' : 'text-gray-400'}>dag {rad.dagar + 1}</span></dd></div>}
           {rad.vinst != null && <div className="flex gap-1.5"><dt>{tal(rad.antal, Number.isInteger(rad.antal) ? 0 : 2)} st</dt><dd className="text-gray-200">{rad.vinst > 0 ? '+' : ''}{tal(rad.vinst, 0)} {rad.valuta}</dd></div>}
         </dl>
-        <div className="flex w-full gap-2 sm:w-auto">
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:flex-nowrap">
           <Knapp
-            className="flex-1 sm:flex-none"
+            className="flex-1 !px-3 sm:flex-none"
             disabled={upptagen}
             onClick={async () => { setUpptagen(true); if (!(await salj(rad))) setUpptagen(false); }}
           >
             Jag sålde
           </Knapp>
-          <AvanzaKnapp rad={rad} onSok={() => setLetar(true)} className="flex-1 sm:flex-none" />
+          <AvanzaKnapp rad={rad} onSok={() => setLetar(true)} className="flex-1 !px-3 sm:flex-none" />
+          <KollKnapp rad={rad} stil="tyst" bara className="!px-3" />
           <Knapp stil="tyst" className="!px-3" aria-expanded={andrar} aria-label={`Ändra köpet av ${rad.symbol}`} onClick={() => setAndrar(!andrar)}>
             <Pencil className="h-4 w-4" aria-hidden="true" />
           </Knapp>
@@ -103,9 +114,10 @@ function Foljd({ rad: r, kop, slutaFolja, sparaLank }) {
         <p className="text-gray-100">{kurs(r.tal?.kurs, r.valuta)}</p>
         <Procent x={r.tal?.idag ?? null} />
       </div>
-      <div className="flex w-full gap-2 sm:w-auto">
+      <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:flex-nowrap">
         <Knapp className="flex-1 !px-3 sm:flex-none" onClick={() => kop(r.symbol)}>Jag köpte</Knapp>
         <AvanzaKnapp rad={r} onSok={() => setLetar(true)} className="flex-1 !px-3 sm:min-w-[148px] sm:flex-none" />
+        <KollKnapp rad={r} stil="tyst" bara className="!px-3" />
         <Knapp stil="tyst" className="!px-3" aria-label={`Sluta följa ${r.symbol}`} onClick={() => slutaFolja(r.symbol)}><X className="h-4 w-4" aria-hidden="true" /></Knapp>
       </div>
       {letar && !r.harLank && <SparaLank rad={r} sparaLank={sparaLank} stang={() => setLetar(false)} />}
