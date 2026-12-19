@@ -2,19 +2,28 @@
 // letar efter meningen där bolaget själv skriver att det är osäkert om det kan leva vidare
 // ("substantial doubt about our ability to continue as a going concern").
 //
-// SEC:s data är gratis och kräver ingen nyckel, men de vill veta vem som frågar.
+// SEC:s data är gratis och kräver ingen nyckel, men de vill ha en mejladress till den som
+// frågar, annars nekar de. Den läggs i SEC_KONTAKT i backend/.env, aldrig i koden.
 
 const WWW = () => process.env.SEC_URL || 'https://www.sec.gov';
 const DATA = () => process.env.SEC_URL || 'https://data.sec.gov';
-const AVSANDARE = () => `vtrapp ${process.env.SEC_KONTAKT || 'joonocash@users.noreply.github.com'}`;
 const RAPPORTER = ['10-Q', '10-K', '20-F', '10-QT', '10-KT'];
 const MAX_BYTE = 60e6;
 
 async function hamta(url, somText = false) {
-  const r = await fetch(url, { headers: { 'User-Agent': AVSANDARE() }, signal: AbortSignal.timeout(20_000) });
-  if (!r.ok) throw new Error(`SEC svarade ${r.status}`);
-  if (Number(r.headers.get('content-length')) > MAX_BYTE) throw new Error('Rapporten är för stor');
-  return somText ? r.text() : r.json();
+  const kontakt = process.env.SEC_KONTAKT;
+  if (!kontakt) throw new Error('SEC vill ha en mejladress till den som frågar, och SEC_KONTAKT saknas i backend/.env');
+  try {
+    const r = await fetch(url, { headers: { 'User-Agent': `vtrapp ${kontakt}` }, signal: AbortSignal.timeout(20_000) });
+    if (r.status === 403) throw new Error('SEC nekade hämtningen. Kolla att SEC_KONTAKT i backend/.env är en riktig mejladress');
+    if (!r.ok) throw new Error(`SEC svarade med fel ${r.status}`);
+    if (Number(r.headers.get('content-length')) > MAX_BYTE) throw new Error('Rapporten är för stor för att läsas');
+    return await (somText ? r.text() : r.json());
+  } catch (err) {
+    // Nätfel och avbrutna hämtningar har engelska texter som inte säger så mycket
+    if (err.name === 'SyntaxError') throw new Error('SEC svarade med något annat än väntat');
+    throw ['TimeoutError', 'TypeError', 'AbortError'].includes(err.name) ? new Error('SEC svarade inte') : err;
+  }
 }
 
 // ---------- rena funktioner ----------

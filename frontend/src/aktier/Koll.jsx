@@ -105,7 +105,14 @@ function IngenNyckel() {
 // Bolagets senaste rapport hos SEC: varningen om den finns, annars en rad om att den är läst
 function Rapport({ rapport: r }) {
   if (!r) return null;
-  if (r.fel) return <p className="text-[13px] text-gray-400">Bolagets rapport hos SEC gick inte att läsa, så den är inte med i bedömningen.</p>;
+  if (r.fel) {
+    return (
+      <p className="flex items-start gap-1.5 text-[13px] text-[#fdba74]">
+        <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 break-words">Bolagets rapport hos SEC är inte med i bedömningen. {typeof r.fel === 'string' && `${r.fel}.`}</span>
+      </p>
+    );
+  }
   const lank = (
     <a href={r.lank} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-gray-200 underline decoration-gray-500 underline-offset-2 hover:text-white">
       Läs rapporten <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />

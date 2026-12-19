@@ -46,7 +46,8 @@ så första gången öppnas deras sök och du klistrar in aktiens länk. Den spa
   svaret men aldrig höja det. Allt finns i `backend/src/aktier/panel.js`.
 - Vakten säger alltid nej om aktien kostar under 1 dollar, om kassan räcker mindre än ett år eller
   om bolaget själv skriver att det är osäkert om det kan leva vidare. Det sista letas upp i
-  bolagets senaste rapport hos SEC, USA:s finansinspektion (`backend/src/aktier/sec.js`).
+  bolagets senaste rapport hos SEC, USA:s finansinspektion (`backend/src/aktier/sec.js`). SEC
+  kräver en mejladress till den som frågar: lägg den i `SEC_KONTAKT` i `backend/.env`.
 - Panelen kräver `GROQ_API_KEY` i `backend/.env` (gratis hos Groq). Finns också `GEMINI_API_KEY`
   går Skeptikern och Chefen på Gemini, med Groq som reserv när dagens gratiskvot är slut
   (`backend/src/aktier/ai.js`). Längst ner i svaret står vilken modell det blev.

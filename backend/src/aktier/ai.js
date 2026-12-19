@@ -64,11 +64,16 @@ async function groq({ modell, system, underlag, max, tank }) {
   }
 }
 
-// Gemini väntar vi aldrig på: går det inte tar nästa i kedjan vid. vila = hur länge
-// modellen (eller hela tjänsten, med alla) ska få vara i fred innan vi provar igen.
+// Är modellen överbelastad (503) går samma fråga ofta igenom några sekunder senare, så den
+// får två försök till. Annars väntar vi aldrig på Gemini, utan nästa i kedjan tar vid.
+const OVERLAST_MS = () => (process.env.GEMINI_PAUSER || '2000,6000').split(',').map(Number);
+
+// vila = hur länge modellen (eller hela tjänsten, med alla) ska få vara i fred innan vi
+// provar den igen.
 const stopp = (text, vila, alla = false) => Object.assign(new Error(text), { vila, alla });
 
 async function gemini({ modell, system, underlag }) {
+  const pauser = OVERLAST_MS();
   for (let i = 1; ; i += 1) {
     let r;
     let t;
@@ -101,7 +106,13 @@ async function gemini({ modell, system, underlag }) {
     if (r.status === 401 || r.status === 403 || /API key/i.test(t)) throw stopp('Gemini godtar inte nyckeln i GEMINI_API_KEY', 10 * MINUT, true);
     if (r.status === 404) throw stopp(`Gemini har ingen modell som heter ${modell}`, 60 * MINUT);
     if (r.status === 400 && i === 1) continue;
-    throw stopp(`Gemini svarade med fel ${r.status}`, r.status >= 500 ? MINUT : 0);
+    if (r.status === 503) {
+      if (!pauser.length) throw stopp(`${modell} var överbelastad`, 0);
+      await sov(pauser.shift());
+      i -= 1; // samma fråga igen, med tillvalen kvar
+      continue;
+    }
+    throw stopp(`Gemini svarade med fel ${r.status}`, 0);
   }
 }
 

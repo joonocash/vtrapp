@@ -79,7 +79,8 @@ export const rapportUnderlag = (r) => (r?.citat
   ? `VARNING: I sin senaste rapport till SEC (${r.datum}) skriver bolaget självt att det är osäkert om det kan leva vidare.`
   : '');
 
-const volymOrd = (x) => (x >= 1.25 ? 'högre än' : x <= 0.8 ? 'lägre än' : 'ungefär som');
+const volymOrd = (x, an) => (x >= 1.25 ? `${sv(x)} gånger så hög som ${an}`
+  : x <= 0.8 ? `${Math.round((1 - x) * 100)} % lägre än ${an}` : `ungefär som ${an}`);
 
 export function kursUnderlag(t, dagarTillRapport, valuta = 'USD') {
   const rorelse = (x, text) => finns(x) && `${x >= 0 ? 'Upp' : 'Ner'} ${sv(Math.abs(x))} % ${text}`;
@@ -93,8 +94,9 @@ export function kursUnderlag(t, dagarTillRapport, valuta = 'USD') {
     finns(t.snitt50) && `${sv(Math.abs(t.kurs / t.snitt50 - 1) * 100)} % ${t.kurs >= t.snitt50 ? 'över' : 'under'} snittet för 50 dagar`,
     finns(t.snitt200) && `${sv(Math.abs(t.kurs / t.snitt200 - 1) * 100)} % ${t.kurs >= t.snitt200 ? 'över' : 'under'} snittet för 200 dagar`,
     finns(t.svang) && `Rör sig normalt ${sv(t.svang)} % upp eller ner på en dag`,
-    finns(t.relVolym) && `Volymen senaste dagen: ${volymOrd(t.relVolym)} vanligt (${sv(t.relVolym)} gånger)`,
-    finns(t.volymNu) && `Volymen de senaste två veckorna: ${volymOrd(t.volymNu)} månaderna innan (${sv(t.volymNu)} gånger), och ${sv(t.volymUpp, 0)} % av den kom på dagar då kursen steg`,
+    finns(t.relVolym) && `Volymen senaste dagen: ${volymOrd(t.relVolym, 'vanligt')}`,
+    // Vilka dagar den kom på säger bara något när den ökat
+    finns(t.volymNu) && `Volymen de senaste två veckorna: ${volymOrd(t.volymNu, 'månaderna innan')}${t.volymNu >= 1.25 ? `, och ${sv(t.volymUpp, 0)} % av den kom på dagar då kursen steg` : ''}`,
     finns(dagarTillRapport) && `Nästa kvartalsrapport om ungefär ${dagarTillRapport} dagar`,
   ].filter(Boolean).join('\n');
 }
