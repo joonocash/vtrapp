@@ -1,45 +1,59 @@
 // Bygger texten som n8n skickar till Discord varje kväll. Ren funktion.
+// Symbolerna är samma som i det gamla n8n-flödet "Daily Börsöversikten".
 
 const MAX = 1900; // Discord tar högst 2000 tecken per meddelande
 
 const sv = (x, dec) => x.toFixed(dec).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 const kurs = (x, valuta) => (valuta === 'USD' ? `$${sv(x, 2)}` : `${sv(x, 2)} ${valuta}`);
 export const pct = (x) => (x == null ? '–' : `${x > 0 ? '+' : x < 0 ? '−' : ''}${sv(Math.abs(x), 1)} %`);
-const prick = (x) => (x == null ? '⚪' : x > 0 ? '🟢' : x < 0 ? '🔴' : '⚪');
-// <…> runt länken gör att Discord inte visar en stor förhandsvisning
-const lank = (r) => `[${r.symbol}](<${r.avanza}>)`;
 
-function siffror(t) {
+// Dagens rörelse: 🚀 från +3 %, 💥 från −3 %
+export const rorelse = (x) => (x == null ? '⚪' : x >= 3 ? '🚀' : x >= 0 ? '🟢' : x > -3 ? '🔴' : '💥');
+// Volym mot normalt: 🔥 från tre gånger, 😴 vid en tredjedel eller mindre
+const volym = (x) => `volym ${x >= 3 ? '🔥' : x <= 0.3 ? '😴' : ''}${sv(x, 1)}×`;
+
+// "AST SpaceMobile, Inc." -> "AST SpaceMobile"
+export function kortNamn(namn, symbol) {
+  const n = String(namn || '')
+    .replace(/[[\]()*_`~|<>]/g, '') // tecken som Discord tolkar som formatering
+    .replace(/,?\s+(Inc|Incorporated|Corp|Corporation|Co|Company|Ltd|Limited|Holdings|PLC|N\.V|S\.A)\.?$/i, '')
+    .trim();
+  return !n || n.toUpperCase() === symbol ? '' : ` ${n.length > 28 ? `${n.slice(0, 27).trim()}…` : n}`;
+}
+
+// <…> runt länkarna gör att Discord inte visar stora förhandsvisningar
+const aktie = (r) => `**[${r.symbol}](<${r.avanza}>)**${kortNamn(r.namn, r.symbol)}`;
+const pris = (r) => `${kurs(r.tal.kurs, r.valuta)} (${pct(r.tal.idag)})`;
+
+function siffror(r) {
+  const t = r.tal;
   const delar = [];
-  if (t.hog != null && t.lag != null) delar.push(`hög ${sv(t.hog, 2)} / låg ${sv(t.lag, 2)}`);
-  if (t.relVolym != null) delar.push(`volym ${sv(t.relVolym, 1)}× normalt${t.relVolym >= 2 ? ' 🔥' : ''}`);
-  return delar.length ? `\n-# ${delar.join(' · ')}` : '';
+  if (t.hog != null && t.lag != null) delar.push(`H ${sv(t.hog, 2)} / L ${sv(t.lag, 2)}`);
+  if (t.relVolym != null) delar.push(volym(t.relVolym));
+  delar.push(`[graf](<https://finance.yahoo.com/quote/${encodeURIComponent(r.symbol)}>)`);
+  return `\n-# ${delar.join(' · ')}`;
 }
 
 const MANADER = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
 const datum = (d) => `${Number(d.slice(8))} ${MANADER[Number(d.slice(5, 7)) - 1]}`;
 
 export function byggDiscord({ dag, innehav, foljer, kandidater }) {
-  const block = [`## 📊 USA-börsen ${datum(dag)}`];
-  block.push('**💼 Mina aktier**');
+  const utan = (r) => `⚠️ ${aktie(r)} – ingen data från Yahoo`;
+  const block = [`## 📊 Börsöversikt ${datum(dag)}`, '**💼 Mina aktier**'];
   if (!innehav.length) block.push('Inga köp registrerade.');
   for (const r of innehav) {
-    if (!r.tal) { block.push(`⚪ **${lank(r)}** fick ingen kurs från Yahoo`); continue; }
-    const sek = r.procentSek != null ? ` (${pct(r.procentSek)} i kronor)` : '';
-    block.push(`${prick(r.procent)} **${lank(r)}** ${kurs(r.tal.kurs, r.valuta)} · idag ${pct(r.tal.idag)} · **sen köp ${pct(r.procent)}**${sek}${siffror(r.tal)}`);
+    if (!r.tal) { block.push(utan(r)); continue; }
+    const sek = r.procentSek != null ? `, ${pct(r.procentSek)} i kronor` : '';
+    block.push(`${rorelse(r.tal.idag)} ${aktie(r)} · ${pris(r)} · **sen köp ${pct(r.procent)}**${sek}${siffror(r)}`);
   }
   if (foljer.length) {
     block.push('**👀 Följer**');
-    for (const r of foljer) {
-      block.push(r.tal
-        ? `${prick(r.tal.idag)} **${lank(r)}** ${kurs(r.tal.kurs, r.valuta)} · idag ${pct(r.tal.idag)}${siffror(r.tal)}`
-        : `⚪ **${lank(r)}** fick ingen kurs från Yahoo`);
-    }
+    for (const r of foljer) block.push(r.tal ? `${rorelse(r.tal.idag)} ${aktie(r)} · ${pris(r)}${siffror(r)}` : utan(r));
   }
   if (kandidater.length) {
     block.push('**🧗 Starka just nu**');
     for (const r of kandidater) {
-      block.push(`**${lank(r)}** ${kurs(r.tal.kurs, r.valuta)} · ${r.poang} poäng${r.varning ? ' ⚠️' : ''}\n-# För: ${r.varfor}\n-# Emot: ${r.emot}`);
+      block.push(`${rorelse(r.tal.idag)} ${aktie(r)} · ${pris(r)} · ${r.poang} poäng${r.varning ? ' ⚠️' : ''}\n-# För: ${r.varfor}\n-# Emot: ${r.emot}`);
     }
     block.push('-# Regler och historik, ingen garanti att de stiger.');
   }

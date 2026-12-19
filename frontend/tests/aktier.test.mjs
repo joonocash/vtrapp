@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import * as A from '../../backend/src/aktier/analys.js'
-import { byggDiscord } from '../../backend/src/aktier/discord.js'
+import { byggDiscord, kortNamn, rorelse } from '../../backend/src/aktier/discord.js'
 import { lasAiSvar } from '../../backend/src/aktier/ai.js'
 import { chart, startaYahoo, BOLAG } from './aktier-yahoo.mjs'
 
@@ -97,7 +97,7 @@ await test('facit jämför förslagen med index', () => {
 // ---------- Discord och AI ----------
 
 await test('Discord-texten delas upp och klipps aldrig mitt i en aktie', () => {
-  const tal = { kurs: 1234.5, idag: 3.2, hog: 1300, lag: 1200, relVolym: 2.4 }
+  const tal = { kurs: 1234.5, idag: 3.2, hog: 1300, lag: 1200, relVolym: 3.4 }
   const innehav = Array.from({ length: 30 }, (_, i) => ({ symbol: `AKT${i}`, valuta: 'USD', avanza: `https://www.avanza.se/aktier/om-aktien.html/${i}`, tal, procent: i % 2 ? -4 : 12.4, procentSek: 10 }))
   const delar = byggDiscord({ dag: '2026-12-18', innehav, foljer: [], kandidater: [] })
   assert.ok(delar.length > 1 && delar.every((d) => d.length <= 1900))
@@ -105,6 +105,21 @@ await test('Discord-texten delas upp och klipps aldrig mitt i en aktie', () => {
   for (const r of innehav) assert.ok(allt.includes(`[${r.symbol}](<${r.avanza}>)`))
   assert.ok(allt.includes('$1 234,50') && allt.includes('+12,4 %') && allt.includes('−4,0 %') && allt.includes('🔥'))
   assert.ok(byggDiscord({ dag: '2026-12-18', innehav: [], foljer: [], kandidater: [] })[0].includes('Inga köp'))
+})
+
+await test('samma symboler som i gamla börsöversikten', () => {
+  assert.deepEqual([4, 3, 2.9, 0, -2.9, -3, null].map(rorelse), ['🚀', '🚀', '🟢', '🟢', '🔴', '💥', '⚪'])
+  const rad = (relVolym) => byggDiscord({ dag: '2026-12-18', innehav: [], kandidater: [], foljer: [{ symbol: 'ASTS', namn: 'AST SpaceMobile, Inc.', valuta: 'USD', avanza: 'https://www.avanza.se/x', tal: { kurs: 80, idag: 1, hog: 82, lag: 78, relVolym } }] })[0]
+  assert.ok(rad(3).includes('🔥3,0×') && rad(0.3).includes('😴0,3×') && rad(1).includes('volym 1,0×'))
+  assert.ok(rad(1).includes('🟢 **[ASTS](<https://www.avanza.se/x>)** AST SpaceMobile · $80,00 (+1,0 %)'))
+  assert.ok(rad(1).includes('H 82,00 / L 78,00') && rad(1).includes('[graf](<https://finance.yahoo.com/quote/ASTS>)'))
+})
+
+await test('bolagsnamn kortas och kan inte förstöra länkarna', () => {
+  assert.equal(kortNamn('QuantumScape Corporation', 'QS'), ' QuantumScape')
+  assert.equal(kortNamn('QS', 'QS'), '')
+  assert.equal(kortNamn('Ond](<https://x>) **AB**', 'X'), ' Ondhttps://x AB')
+  assert.ok(kortNamn('A'.repeat(80), 'X').length <= 29)
 })
 
 await test('AI-svar som inte ser ut som de ska ignoreras', () => {
