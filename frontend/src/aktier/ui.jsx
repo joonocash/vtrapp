@@ -56,6 +56,7 @@ const PASSAR = {
   veckor: ['Passar några veckor', '#4ade80'],
   lang: ['Passar ett år eller mer', '#4ade80'],
   bada: ['Passar kort och långt', '#4ade80'],
+  tveksam: ['Panelen tvekar', '#ffd166'],
   inget: ['Panelen avstår', '#fca5a5'],
 };
 

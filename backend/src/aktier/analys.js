@@ -67,6 +67,20 @@ export function lasChart(json) {
   };
 }
 
+// Yahoos kvartalssiffror -> resultatet från driften och vinsten senaste kvartalet, och
+// driften samma kvartal året innan. null om det inte finns några.
+export function lasKvartal(json) {
+  const serie = (namn) => new Map((json?.timeseries?.result || [])
+    .flatMap((r) => r[namn] || [])
+    .filter((x) => Number.isFinite(x?.reportedValue?.raw))
+    .map((x) => [x.asOfDate, x.reportedValue.raw]));
+  const drift = serie('quarterlyOperatingIncome');
+  const datum = [...drift.keys()].sort().pop();
+  if (!datum) return null;
+  const ettAr = [...drift.keys()].find((d) => Math.abs((Date.parse(datum) - Date.parse(d)) / 86_400_000 - 365) <= 20);
+  return { datum, drift: drift.get(datum), driftForra: drift.get(ettAr) ?? null, netto: serie('quarterlyNetIncome').get(datum) ?? null };
+}
+
 // Är USA-börsen öppen, och har den varit öppen idag? Räknas på SPY, så att
 // helgdagar och halvdagar (t.ex. julafton) blir rätt utan egen kalender.
 export function marknadslage(spy, nuMs = Date.now()) {
@@ -125,6 +139,7 @@ export function nyckeltal(chart, nuMs = Date.now()) {
     relVolym: volym && volymMedian ? volym / (volymMedian * andelAvDagen(chart, nuMs)) : null,
     ...volymlage(andelAvDagen(chart, nuMs) === 1 ? [...hist, { c: kurs, v: volym }] : hist),
     vecka: procent(kurs, bak(5)),
+    manad: procent(kurs, bak(21)),
     m3: procent(kurs, bak(63)),
     m6: procent(kurs, bak(126)),
     snitt50: snitt(50),

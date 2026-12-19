@@ -6,7 +6,7 @@
 //              Laddas först när det behövs, så att resten av sajten aldrig går ner av det.
 //              Går det inte används vår egen lista med stora USA-bolag.
 
-import { lasChart } from './analys.js';
+import { lasChart, lasKvartal } from './analys.js';
 
 const BASER = process.env.AKTIER_YAHOO_URL
   ? [process.env.AKTIER_YAHOO_URL]
@@ -147,6 +147,12 @@ export function hamtaLista(id, antal = 40) {
   });
 }
 
+async function hamtaKvartal(symbol) {
+  const nu = Math.floor(Date.now() / 1000);
+  const typer = 'quarterlyOperatingIncome,quarterlyNetIncome';
+  return lasKvartal(await hamtaJson(`/ws/fundamentals-timeseries/v1/finance/timeseries/${encodeURIComponent(symbol)}?type=${typer}&period1=${nu - 2 * 365 * 86_400}&period2=${nu}`));
+}
+
 // Bolagets siffror: tillväxt, vinst, skulder, värdering och nästa rapport.
 const MODULER = ['assetProfile', 'financialData', 'defaultKeyStatistics', 'summaryDetail', 'calendarEvents'];
 export const hamtaBolag = (symbol) =>
@@ -154,6 +160,8 @@ export const hamtaBolag = (symbol) =>
     const q = process.env.AKTIER_YAHOO_URL
       ? (await hamtaJson(`/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=${MODULER.join(',')}`)).quoteSummary.result[0]
       : await (await yf()).quoteSummary(symbol, { modules: MODULER }, { validateResult: false });
+    // Ett extra: saknas kvartalet går det bra ändå
+    const kvartal = await hamtaKvartal(symbol).catch((err) => { console.warn(`[aktier] inga kvartalssiffror för ${symbol}:`, err.message); return null; });
     const f = q.financialData || {};
     const n = q.defaultKeyStatistics || {};
     const d = q.summaryDetail || {};
@@ -170,6 +178,7 @@ export const hamtaBolag = (symbol) =>
       borsvarde: tal(d.marketCap),
       tillvaxt: tal(f.revenueGrowth),
       vinsttillvaxt: tal(f.earningsGrowth),
+      kvartal,
       omsattning,
       netto,
       // Yahoo skickar marginalen 0 när den inte kan räknas ut, så räkna hellre själv

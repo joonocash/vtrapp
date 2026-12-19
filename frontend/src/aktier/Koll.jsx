@@ -26,8 +26,10 @@ const RUBRIK = {
   veckor: 'Passar att äga några veckor',
   lang: 'Passar att äga länge, ett år eller mer',
   bada: 'Passar både några veckor och längre',
+  tveksam: 'Panelen är tveksam just nu',
   inget: 'Panelen skulle låta bli just nu',
 };
+const rubrik = (r) => RUBRIK[r.bast === 'inget' && [r.veckor.omdome, r.lang.omdome].includes('tveksamt') ? 'tveksam' : r.bast];
 
 function Omdome({ titel, svar, stark }) {
   const { text, farg, Ikon } = OMDOME[svar.omdome];
@@ -242,7 +244,7 @@ export default function Koll({ symbol, version, kop, sparaLank }) {
         <section className="panel flex flex-col gap-4 p-5 sm:p-6" aria-label="Panelens svar">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h3 className="font-display text-xl font-semibold text-white">{RUBRIK[r.bast]}</h3>
+              <h3 className="font-display text-xl font-semibold text-white">{rubrik(r)}</h3>
               <p className="mt-0.5 text-[13px] text-gray-400">Granskad {datum(r.tid)} klockan {klocka(r.tid)}, när kursen var {kurs(r.kurs, aktie.valuta)}</p>
             </div>
             <Knapp stil="tyst" disabled={!data.ai} onClick={() => starta(true)}><RefreshCw className="h-4 w-4" aria-hidden="true" /> Granska igen</Knapp>
@@ -265,7 +267,7 @@ export default function Koll({ symbol, version, kop, sparaLank }) {
         <Panel
           titel={kor ? 'Panelen jobbar' : 'Så tyckte agenterna'}
           under={kor
-            ? (data.vantar ? `${data.vantar} ${data.vantar === 1 ? 'aktie' : 'aktier'} före i kön` : 'Brukar ta under en minut. Är Groqs gratiskvot slut för minuten väntar den lite.')
+            ? (data.vantar ? `${data.vantar} ${data.vantar === 1 ? 'aktie' : 'aktier'} före i kön` : 'Brukar ta under en minut, men kan ta några när Gemini eller Groq har mycket att göra.')
             : 'De tre första ser bara sitt eget underlag, så att de inte smittar varandra.'}
         >
           <ul className="flex flex-col" aria-live="polite">

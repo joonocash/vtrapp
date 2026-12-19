@@ -7,7 +7,7 @@ import { lager, spara } from '../aktier/lager.js';
 import { EGEN_LISTA, hamtaBolag, hamtaChart, hamtaFlera, hamtaLista, hamtaNyheter } from '../aktier/yahoo.js';
 import { aiPa } from '../aktier/ai.js';
 import { kollaRapport } from '../aktier/sec.js';
-import { korPanel } from '../aktier/panel.js';
+import { korPanel, slutsats } from '../aktier/panel.js';
 import { byggDiscord } from '../aktier/discord.js';
 
 // Aktier-fliken. Läser kurser från Yahoo och sparar vad du säger att du köpt.
@@ -320,7 +320,7 @@ function panelKort(symbol) {
   const p = lager.panel[symbol];
   if (!p || Date.now() - p.tid > 3 * 86_400_000) return null; // äldre än tre dagar säger inget
   // Var varningen kom ifrån: "varning i rapporten" eller "varning i nyheterna"
-  return { bast: p.bast, tid: p.tid, varning: p.rapport?.citat ? 'rapporten' : p.varning ? 'nyheterna' : null };
+  return { bast: slutsats(p), tid: p.tid, varning: p.rapport?.citat ? 'rapporten' : p.varning ? 'nyheterna' : null };
 }
 
 router.get('/panel/:symbol', asynk(async (req, res) => {
@@ -461,13 +461,13 @@ router.get('/facit', (req, res) => {
 // Panelens För och Emot i stället för reglernas
 function panelText(p) {
   const skeptiker = p.rapporter.find((r) => r.id === 'skeptiker');
-  // Avstår panelen får reglernas egna skäl stå kvar som För: Chefens text kan låta som
-  // ett ja som Vakten sedan sänkt. Emot är då själva skälet till att den avstår.
+  // Säger panelen inte ja får reglernas egna skäl stå kvar som För: Chefens text kan låta som
+  // ett ja som Vakten sedan sänkt. Emot är då själva skälet till att det inte blev ja.
   const emot = (p.bast === 'inget' && p.sparrar[0] && `${p.sparrar[0]}.`) || skeptiker?.text;
   return {
     ...(p.bast !== 'inget' && { varfor: (p.bast === 'lang' ? p.lang : p.veckor).text }),
     ...(emot && { emot }),
-    bast: p.bast,
+    bast: slutsats(p),
     varning: Boolean(p.varning || p.rapport?.citat),
   };
 }
