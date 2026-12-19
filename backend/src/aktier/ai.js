@@ -96,13 +96,15 @@ async function gemini({ modell, system, underlag, tid, vila }) {
           ...(i === 1 && { reasoning_effort: 'medium', response_format: { type: 'json_object' } }),
           messages: [{ role: 'system', content: system }, { role: 'user', content: underlag }],
         }),
-        signal: AbortSignal.timeout(Math.max(1, slut - Date.now())),
+        signal: AbortSignal.timeout(Math.max(1, Math.round(slut - Date.now()))),
       });
       t = await r.text();
     } catch (err) {
       // För långsam: låt den modellen vila och prova nästa. Går Google inte att nå alls är det
       // ingen idé att prova fler av deras modeller.
-      throw err.name === 'TimeoutError' ? stopp(`${modell} hann inte svara`, vila) : stopp('Gemini går inte att nå', 5 * MINUT, true);
+      if (err.name === 'TimeoutError') throw stopp(`${modell} hann inte svara`, vila);
+      if (err.name === 'TypeError') throw stopp('Gemini går inte att nå', MINUT, true); // så heter nätfel i fetch
+      throw stopp(`Gemini gick inte att fråga: ${err.message}`, 0); // fel hos oss, inte hos Google
     }
     if (r.ok) {
       try {
