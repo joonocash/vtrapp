@@ -1,7 +1,7 @@
 import express from 'express';
 import { randomUUID } from 'crypto';
 import {
-  avanzaFalt, bedom, borsdag, facit, kursEfter, lasSymboler, marknadslage, nyckeltal, rensaAvanzaLank, resultat, SYMBOL, valjKandidater,
+  avanzaFalt, bedom, borsdag, facit, kursEfter, lasSymboler, marknadslage, nyckeltal, omBolaget, rensaAvanzaLank, resultat, SYMBOL, valjKandidater,
 } from '../aktier/analys.js';
 import { lager, spara } from '../aktier/lager.js';
 import { EGEN_LISTA, hamtaChart, hamtaFlera, hamtaLista, hamtaNyheter } from '../aktier/yahoo.js';
@@ -205,7 +205,7 @@ async function skanna() {
   }).filter((r) => r.typ === 'EQUITY');
 
   const kandidater = valjKandidater(rader);
-  await Promise.all(kandidater.map(async (k) => { k.nyheter = await hamtaNyheter(k.symbol).catch(() => []); }));
+  await Promise.all(kandidater.map(async (k) => { k.nyheter = omBolaget(await hamtaNyheter(k.symbol, 10).catch(() => []), k.symbol, k.namn).slice(0, 3); }));
 
   const franRad = (r) => ({ symbol: r.symbol, namn: r.namn, kurs: r.tal.kurs, idag: r.tal.idag, relVolym: r.tal.relVolym });
   const franLista = (q) => ({ symbol: q.symbol, namn: q.namn, kurs: q.kurs, idag: q.idag, relVolym: charts.has(q.symbol) ? nyckeltal(charts.get(q.symbol)).relVolym : null });
