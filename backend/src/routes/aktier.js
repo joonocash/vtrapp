@@ -445,15 +445,18 @@ router.get('/facit', (req, res) => {
 // Panelens För och Emot i stället för reglernas
 function panelText(p) {
   const skeptiker = p.rapporter.find((r) => r.id === 'skeptiker');
+  // Avstår panelen får reglernas egna skäl stå kvar som För: Chefens text kan låta som
+  // ett ja som Vakten sedan sänkt. Emot är då själva skälet till att den avstår.
+  const emot = (p.bast === 'inget' && p.sparrar[0] && `${p.sparrar[0]}.`) || skeptiker?.text;
   return {
-    varfor: (p.bast === 'lang' ? p.lang : p.veckor).text,
-    ...(skeptiker?.text && { emot: skeptiker.text }),
+    ...(p.bast !== 'inget' && { varfor: (p.bast === 'lang' ? p.lang : p.veckor).text }),
+    ...(emot && { emot }),
     bast: p.bast,
     varning: p.varning,
   };
 }
 
-const sov = (ms) => new Promise((k) => { setTimeout(k, ms); });
+const sov = (ms) => new Promise((k) => { setTimeout(k, ms).unref(); }); // ska inte hålla processen vid liv
 
 router.get('/discord', asynk(async (req, res) => {
   const start = Date.now();

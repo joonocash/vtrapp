@@ -171,6 +171,8 @@ await test('Vakten kan sänka omdömet men aldrig höja det', () => {
   assert.deepEqual(t({ bolag: null }), ['rimligt', 'tveksamt', 1])
   const redanNej = kor(chef('avsta', 'avsta'), { allvar: 2, varning: true, uteslut: 'handlas för lite' })
   assert.deepEqual([redanNej.veckor.omdome, redanNej.lang.omdome, redanNej.sparrar], ['avsta', 'avsta', []])
+  const en = kor(chef('rimligt', 'rimligt'), { dagarTillRapport: 3 })
+  assert.deepEqual([en.veckor.sankt.length, en.lang.sankt.length, en.bast], [1, 0, 'lang'])
 })
 
 await test('över dagen är alltid nej, med skälet i siffror', () => {
@@ -390,6 +392,9 @@ await test('kortet, köpet och Discord får med panelens svar', async () => {
   const t = d.meddelanden.join('\n')
   assert.match(t, /UPPAT.*passar några veckor/)
   assert.ok(t.includes('-# Emot: Priset är redan 6,8 gånger'))
+  // LUGN har rapport om fyra dagar: Vakten sänker, och då får texten inte låta som ett ja
+  const rad = t.slice(t.indexOf('[LUGN]', t.indexOf('🧗'))).split('\n')
+  assert.ok(rad[0].includes('panelen avstår') && rad[1].includes('50- och 200-dagarssnittet') && rad[2].includes('Rapporten kommer inom en vecka'), rad.slice(0, 3).join('|'))
   const [, k] = await api('POST', 'kop', { symbol: 'UPPAT', plan: 'veckor' })
   assert.equal(k.kop.plan, 'veckor')
   await api('PATCH', `innehav/${k.kop.id}`, { plan: 'trams' })

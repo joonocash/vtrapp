@@ -135,13 +135,14 @@ const lagst = (a, b) => OMDOMEN[Math.min(OMDOMEN.indexOf(a), OMDOMEN.indexOf(b))
 
 export function vakten(chef, { tal, bolag, uteslut, het, varning, allvar, dagarTillRapport }) {
   const sparrar = [];
+  const sankt = { veckor: [], lang: [] }; // varför, per tidshorisont
   let veckor = chef.veckor.omdome;
   let lang = chef.lang.omdome;
   const tak = (vilka, max, varfor) => {
-    let sankt = false;
-    if (vilka.includes('veckor') && lagst(veckor, max) !== veckor) { veckor = max; sankt = true; }
-    if (vilka.includes('lang') && lagst(lang, max) !== lang) { lang = max; sankt = true; }
-    if (sankt) sparrar.push(varfor);
+    const fore = sankt.veckor.length + sankt.lang.length;
+    if (vilka.includes('veckor') && lagst(veckor, max) !== veckor) { veckor = max; sankt.veckor.push(varfor); }
+    if (vilka.includes('lang') && lagst(lang, max) !== lang) { lang = max; sankt.lang.push(varfor); }
+    if (sankt.veckor.length + sankt.lang.length > fore) sparrar.push(varfor);
   };
   const BADA = ['veckor', 'lang'];
   if (allvar >= 3) tak(BADA, 'avsta', 'Skeptikern såg något allvarligt');
@@ -153,8 +154,8 @@ export function vakten(chef, { tal, bolag, uteslut, het, varning, allvar, dagarT
   if (!bolagsUnderlag(bolag)) tak(['lang'], 'tveksamt', 'Bolagets siffror saknas, så det går inte att säga ja på lång sikt');
 
   return {
-    veckor: { ...chef.veckor, omdome: veckor },
-    lang: { ...chef.lang, omdome: lang },
+    veckor: { ...chef.veckor, omdome: veckor, sankt: sankt.veckor },
+    lang: { ...chef.lang, omdome: lang, sankt: sankt.lang },
     bast: veckor === 'rimligt' && lang === 'rimligt' ? 'bada' : veckor === 'rimligt' ? 'veckor' : lang === 'rimligt' ? 'lang' : 'inget',
     sparrar,
     // Över dagen är alltid nej. Inget i underlaget säger vart kursen går imorgon, och avgifterna är säkra.
@@ -224,9 +225,12 @@ export async function korPanel({ symbol, namn, tal, bedomning, bolag, nyheter },
     allvar: skeptiker.allvar, dagarTillRapport: kommande,
   });
   if (skeptiker.fel) {
-    for (const k of ['veckor', 'lang']) svar[k].omdome = lagst(svar[k].omdome, 'tveksamt');
+    const varfor = 'Skeptikern kunde inte svara, så panelen säger inte ja';
+    for (const k of ['veckor', 'lang']) {
+      if (svar[k].omdome === 'rimligt') { svar[k].omdome = 'tveksamt'; svar[k].sankt.push(varfor); }
+    }
     svar.bast = 'inget';
-    svar.sparrar.push('Skeptikern kunde inte svara, så panelen säger inte ja');
+    svar.sparrar.push(varfor);
   }
   return {
     symbol, namn, tid: Date.now(), kurs: tal.kurs, rapporter: alla, ...svar,

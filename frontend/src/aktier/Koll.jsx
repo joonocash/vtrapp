@@ -37,7 +37,14 @@ function Omdome({ titel, svar, stark }) {
       <p className="flex items-center gap-2 font-display text-lg font-semibold" style={{ color: farg }}>
         <Ikon className="h-5 w-5 shrink-0" strokeWidth={2.6} aria-hidden="true" /> {text}
       </p>
-      <p className="text-sm text-gray-200">{svar.text}</p>
+      {svar.sankt?.length > 0 ? (
+        <>
+          <p className="text-sm text-gray-200">{svar.sankt.join('. ')}. Därför sänks svaret, vad agenterna än tycker.</p>
+          <p className="text-[13px] text-gray-400">Chefen skrev: {svar.text}</p>
+        </>
+      ) : (
+        <p className="text-sm text-gray-200">{svar.text}</p>
+      )}
     </div>
   );
 }
@@ -197,9 +204,6 @@ export default function Koll({ symbol, version, kop, sparaLank }) {
             <Omdome titel="Ett år eller mer" svar={r.lang} stark={r.bast === 'lang' || r.bast === 'bada'} />
           </div>
           <Okanda siffror={r.okanda} />
-          {r.sparrar.length > 0 && (
-            <p className="text-sm text-gray-300"><span className="font-medium text-white">Sänkt av de fasta spärrarna:</span> {r.sparrar.join('. ')}.</p>
-          )}
           <p className="text-sm text-gray-300">
             {r.andrar && <><span className="font-medium text-white">Skulle ändra svaret:</span> {r.andrar} </>}
             {r.dagarTillRapport != null && <><span className="font-medium text-white">Nästa rapport:</span> om ungefär {r.dagarTillRapport} dagar.</>}
