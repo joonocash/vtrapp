@@ -48,6 +48,7 @@ export function nyhetsUnderlag(nyheter, nu = Date.now()) {
 export function bolagsUnderlag(b) {
   if (!b) return '';
   const kr = (x) => belopp(x, b.valuta);
+  const k = b.kvartal;
   const manader = kassaManader(b);
   const racker = manader == null ? '' : manader > 36 ? ', och den räcker mer än tre år i dagens takt' : `, och den räcker ungefär ${Math.round(manader)} månader i dagens takt`;
   const rader = [
@@ -57,7 +58,9 @@ export function bolagsUnderlag(b) {
     finns(b.omsattning) && `Försäljning senaste året: ${kr(b.omsattning)}${b.omsattning < 5e6 ? ', alltså nästan ingenting' : ''}`,
     finns(b.tillvaxt) && `Försäljningen mot samma kvartal förra året: ${b.tillvaxt >= 0 ? 'upp' : 'ner'} ${andel(Math.abs(b.tillvaxt))}${b.tillvaxt > 0.5 && b.omsattning < 5e6 ? ', men från en så låg nivå att det säger lite' : ''}`,
     finns(b.netto) && `${b.netto < 0 ? 'Förlust' : 'Vinst'} senaste året: ${kr(Math.abs(b.netto))}`,
-    finns(b.vinsttillvaxt) && `Vinsten mot samma kvartal förra året: ${b.vinsttillvaxt >= 0 ? 'upp' : 'ner'} ${andel(Math.abs(b.vinsttillvaxt))}`,
+    finns(b.vinsttillvaxt) && `Vinst per aktie mot samma kvartal förra året: ${b.vinsttillvaxt >= 0 ? 'upp' : 'ner'} ${andel(Math.abs(b.vinsttillvaxt))}`,
+    k && `Resultat från själva driften senaste kvartalet: ${kr(k.drift)}${finns(k.driftForra) ? `, mot ${kr(k.driftForra)} samma kvartal förra året` : ''}`,
+    k && k.netto > 0 && k.netto > 2 * k.drift && `Vinsten samma kvartal var ${kr(k.netto)}, så det mesta kom från annat än driften, till exempel skatt eller engångsposter`,
     finns(b.marginal) && (b.marginal < -1
       ? `Förlusten är ${ganger(-b.marginal)} gånger så stor som försäljningen`
       : `Vinstmarginal: ${b.marginal < 0 ? 'minus ' : ''}${andel(Math.abs(b.marginal))}${b.marginal < 0 ? ' (går med förlust)' : ''}`),
@@ -67,7 +70,7 @@ export function bolagsUnderlag(b) {
     finns(b.skuld) && `Skulder: ${kr(b.skuld)}`,
     finns(b.pe) && b.pe > 0 && `P/E på väntad vinst: ${sv(b.pe)}`,
     finns(b.ps) && `Pris mot försäljning (P/S): ${sv(b.ps)}`,
-    finns(b.riktkurs) && finns(b.kurs) && `Analytikernas snittriktkurs: ${sv(Math.abs(b.riktkurs / b.kurs - 1) * 100)} % ${b.riktkurs >= b.kurs ? 'över' : 'under'} dagens kurs (${b.analytiker || 'okänt antal'} analytiker)`,
+    finns(b.riktkurs) && finns(b.kurs) && `Analytikernas snittriktkurs: ${sv(Math.abs(b.riktkurs / b.kurs - 1) * 100)} % ${b.riktkurs >= b.kurs ? 'över' : 'under'} dagens kurs (${b.analytiker || 'okänt antal'} analytiker)${b.riktkurs < b.kurs ? '. Snittet släpar efter när en kurs rusat, så det behöver inte betyda att de räknar med ett fall' : ''}`,
     finns(b.blankat) && `Andel blankade aktier: ${andel(b.blankat)}`,
   ].filter(Boolean);
   // Bara namn och bransch räcker inte för att bedöma ett bolag
@@ -76,11 +79,17 @@ export function bolagsUnderlag(b) {
 
 // Den rad alla som ser bolagets siffror får när SEC-rapporten innehåller varningen
 export const rapportUnderlag = (r) => (r?.citat
-  ? `VARNING: I sin senaste rapport till SEC (${r.datum}) skriver bolaget självt att det är osäkert om det kan leva vidare.`
+  ? `Bolaget skriver självt i sin senaste rapport (${r.datum}) att det är osäkert om det kan leva vidare. Det väger tyngre än allt annat.`
   : '');
 
 const volymOrd = (x, an) => (x >= 1.25 ? `${sv(x)} gånger så hög som ${an}`
   : x <= 0.8 ? `${Math.round((1 - x) * 100)} % lägre än ${an}` : `ungefär som ${an}`);
+// Vilka dagar volymen kom på säger bara något när den ökat. Koden avgör, inte AI:n.
+const volymDom = ({ volymNu, volymUpp }) => {
+  if (volymNu < 1.25) return 'Det säger inget särskilt';
+  const del = `${sv(volymUpp, 0)} % av den kom på dagar då kursen steg`;
+  return volymUpp >= 60 ? `${del}, vilket är ett litet plus` : volymUpp <= 40 ? `Bara ${del}, vilket är ett litet minus` : `${del}, så det säger inget särskilt`;
+};
 
 export function kursUnderlag(t, dagarTillRapport, valuta = 'USD') {
   const rorelse = (x, text) => finns(x) && `${x >= 0 ? 'Upp' : 'Ner'} ${sv(Math.abs(x))} % ${text}`;
@@ -88,6 +97,7 @@ export function kursUnderlag(t, dagarTillRapport, valuta = 'USD') {
     valuta === 'USD' && t.kurs < 1 && 'Kursen är under 1 dollar. Ligger den kvar där för länge kan aktien kastas ut från börsen',
     rorelse(t.idag, 'senaste handelsdagen'),
     rorelse(t.vecka, 'på en vecka'),
+    rorelse(t.manad, 'på en månad'),
     rorelse(t.m3, 'på tre månader'),
     rorelse(t.m6, 'på sex månader'),
     finns(t.fran52) && `${sv(Math.abs(t.fran52))} % under årshögsta`,
@@ -95,8 +105,7 @@ export function kursUnderlag(t, dagarTillRapport, valuta = 'USD') {
     finns(t.snitt200) && `${sv(Math.abs(t.kurs / t.snitt200 - 1) * 100)} % ${t.kurs >= t.snitt200 ? 'över' : 'under'} snittet för 200 dagar`,
     finns(t.svang) && `Rör sig normalt ${sv(t.svang)} % upp eller ner på en dag`,
     finns(t.relVolym) && `Volymen senaste dagen: ${volymOrd(t.relVolym, 'vanligt')}`,
-    // Vilka dagar den kom på säger bara något när den ökat
-    finns(t.volymNu) && `Volymen de senaste två veckorna: ${volymOrd(t.volymNu, 'månaderna innan')}${t.volymNu >= 1.25 ? `, och ${sv(t.volymUpp, 0)} % av den kom på dagar då kursen steg` : ''}`,
+    finns(t.volymNu) && `Volymen de senaste två veckorna: ${volymOrd(t.volymNu, 'månaderna innan')}. ${volymDom(t)}`,
     finns(dagarTillRapport) && `Nästa kvartalsrapport om ungefär ${dagarTillRapport} dagar`,
   ].filter(Boolean).join('\n');
 }
@@ -124,15 +133,17 @@ Svara bara med ett JSON-objekt.`;
 const ROLLER = {
   nyheter: `Du är Nyhetsagenten och ser bara rubriker. Är nyheterna bra eller dåliga för bolaget?
 varning är true vid nyemission, utredning, sänkt prognos, konkursrisk eller att vd:n oväntat slutar.
+Skriv vad den viktigaste nyheten är, till exempel ett uppköp eller en rapport. Skriv aldrig bara att nyheterna är bra eller dåliga.
 Rubriker från advokatbyråer som söker aktieägare är reklam och säger nästan inget. Är rubrikerna gamla eller inte om bolaget, säg det.
 {"betyg": heltal -2 till 2, "text": "...", "varning": true/false}`,
   bolag: `Du är Bolagsagenten och ser bara bolagets siffror, inte hur kursen rört sig.
 Är det ett bolag man kan äga i flera år? Växer det, tjänar det pengar, klarar det sina skulder och är priset rimligt?
-Går det med förlust är frågan hur länge kassan räcker. Står det en VARNING är betyget -2 och texten ska handla om den.
+Går det med förlust är frågan hur länge kassan räcker. Faller resultatet från driften är det viktigare än att vinsten stiger.
+Skriver bolaget självt att det är osäkert om det kan leva vidare är betyget -2, och då ska texten handla om det.
 {"betyg": heltal -2 till 2, "text": "..."}`,
   kurs: `Du är Kursagenten och ser bara kurs och volym. Hur ser läget ut för de närmaste veckorna?
 Är trenden hel, har den rusat för fort, hur mycket brukar den svänga, kommer det en rapport snart?
-Har volymen ökat de senaste två veckorna är det ett litet plus om det mest var på dagar då kursen steg, och ett litet minus om det mest var på dagar då den föll. Ta med det kort inom parentes i så fall.
+Står det i underlaget att volymen är ett litet plus eller minus tar du med det kort inom parentes. Står det att den inte säger något särskilt nämner du den inte alls.
 {"betyg": heltal -2 till 2, "text": "..."}`,
   skeptiker: `Du är Skeptikern. Hitta det starkaste skälet att INTE köpa just den här aktien nu. Var konkret.
 Skriv aldrig bara att kursen kan falla, det gäller alla aktier. En liten kassa är bara ett problem om den tar slut snart.
@@ -215,6 +226,10 @@ export function vakten(chef, { tal, valuta = 'USD', bolag, rapport, uteslut, het
   };
 }
 
+// Det korta svaret till kort, listor och Discord. "tveksam" = inget ja, men inte heller nej
+// rakt igenom.
+export const slutsats = (p) => (p.bast === 'inget' && [p.veckor.omdome, p.lang.omdome].includes('tveksamt') ? 'tveksam' : p.bast);
+
 // ---------- kör ----------
 
 // vidSteg(id, rapport) anropas när varje agent är klar, så att sidan kan visa dem en i taget.
@@ -260,7 +275,7 @@ export async function korPanel({ symbol, namn, valuta, tal, bedomning, bolag, ra
   ]);
   if (forsta.every((r) => r.fel || r.saknas)) throw new Error(forsta.find((r) => r.fel)?.fel || 'Det finns för lite underlag om aktien');
 
-  const rapporter = (lista) => lista.map((r) => (r.fel ? `${r.namn}: kunde inte svara` : `${r.namn}${r.betyg != null && !r.saknas ? ` (betyg ${r.betyg} av 2)` : ''}${r.varning ? ' VARNING' : ''}: ${r.text}`)).join('\n');
+  const rapporter = (lista) => lista.map((r) => (r.fel ? `${r.namn}: kunde inte svara` : `${r.namn}${r.betyg != null && !r.saknas ? ` (betyg ${r.betyg} av 2)` : ''}${r.varning ? ', varnar' : ''}: ${r.text}`)).join('\n');
   const allt = `Nyheter:\n${underlag.nyheter || 'inga'}\n\nBolaget:\n${underlag.bolag || 'inga siffror'}\n\nKursen:\n${underlag.kurs}`;
 
   const skeptiker = await agent('skeptiker', 'stor', () => allt, 1500, 'medium', (s) => ({ allvar: heltal(s.allvar, 1, 3), text: text(s.text) }));

@@ -87,11 +87,13 @@ async function gemini({ modell, system, underlag }) {
           ...(i === 1 && { reasoning_effort: 'high', response_format: { type: 'json_object' } }),
           messages: [{ role: 'system', content: system }, { role: 'user', content: underlag }],
         }),
-        signal: AbortSignal.timeout(Number(process.env.GEMINI_TIMEOUT_MS) || 60_000),
+        signal: AbortSignal.timeout(Number(process.env.GEMINI_TIMEOUT_MS) || 45_000),
       });
       t = await r.text();
-    } catch {
-      throw stopp('Gemini svarade inte', 5 * MINUT, true);
+    } catch (err) {
+      // För långsam: låt den modellen vila och prova nästa. Går Google inte att nå alls är det
+      // ingen idé att prova fler av deras modeller.
+      throw err.name === 'TimeoutError' ? stopp(`${modell} hann inte svara`, 5 * MINUT) : stopp('Gemini går inte att nå', 5 * MINUT, true);
     }
     if (r.ok) {
       try {

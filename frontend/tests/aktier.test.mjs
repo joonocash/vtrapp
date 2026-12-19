@@ -10,7 +10,7 @@ import { byggDiscord, kortNamn, PASSAR, rorelse } from '../../backend/src/aktier
 import * as P from '../../backend/src/aktier/panel.js'
 import { glomVila } from '../../backend/src/aktier/ai.js'
 import { hittaOverlevnad, rensaHtml, senasteRapport } from '../../backend/src/aktier/sec.js'
-import { chart, startaYahoo, BOLAG } from './aktier-yahoo.mjs'
+import { chart, kvartal, startaYahoo, BOLAG } from './aktier-yahoo.mjs'
 
 let passed = 0
 const test = async (name, fn) => {
@@ -35,6 +35,7 @@ await test('dagsförändringen räknas mot gårdagens stängning', () => {
   assert.ok(Math.abs(n.idag - 2.1) < 0.2, `fick ${n.idag}`)
   assert.equal(c.kursDag, '2026-12-18')
   assert.ok(n.snitt50 && n.snitt200 && n.m6)
+  assert.ok(n.manad > n.vecka && n.manad < n.m3)
 })
 
 await test('på en måndag före öppning är fredagens kurs den senaste', () => {
@@ -226,11 +227,29 @@ await test('kassan: bara bolag som bränner pengar får en slutdag', () => {
   assert.deepEqual([P.kassaManader(null), P.kassaManader({ kassa: 5 })], [null, null])
 })
 
-await test('volymen: vilka dagar den kom på nämns bara när den ökat', () => {
-  const u = (volymNu) => P.kursUnderlag({ kurs: 5, relVolym: 1.1, volymNu, volymUpp: 24 })
-  assert.ok(u(0.7).includes('två veckorna: 30 % lägre än månaderna innan') && !u(0.7).includes('24 %'), u(0.7))
-  assert.ok(u(1.8).includes('1,8 gånger så hög som månaderna innan, och 24 % av den kom på dagar då kursen steg'))
-  assert.ok(u(1).includes('ungefär som månaderna innan') && u(1).includes('senaste dagen: ungefär som vanligt'))
+await test('volymen: koden säger om den är ett plus eller minus, inte AI:n', () => {
+  const u = (volymNu, volymUpp = 24) => P.kursUnderlag({ kurs: 5, relVolym: 1.1, volymNu, volymUpp })
+  assert.ok(u(0.7).includes('två veckorna: 30 % lägre än månaderna innan. Det säger inget särskilt') && !u(0.7).includes('24 %'), u(0.7))
+  assert.ok(u(1.2, 64).includes('ungefär som månaderna innan. Det säger inget särskilt') && u(1.2).includes('senaste dagen: ungefär som vanligt'))
+  assert.ok(u(1.8).includes('1,8 gånger så hög som månaderna innan. Bara 24 % av den kom på dagar då kursen steg, vilket är ett litet minus'))
+  assert.ok(u(1.8, 70).includes('70 % av den kom på dagar då kursen steg, vilket är ett litet plus') && u(1.8, 50).includes('så det säger inget särskilt'))
+})
+
+await test('kvartalet: driften jämförs med året innan, och vinst från annat än driften syns', () => {
+  const k = A.lasKvartal(kvartal([309e6, null, 96e6], [334e6, 400e6, 482e6]))
+  assert.deepEqual(k, { datum: '2026-10-31', drift: 96e6, driftForra: 309e6, netto: 482e6 })
+  assert.deepEqual([A.lasKvartal({}), A.lasKvartal({ timeseries: { result: [{ meta: {} }] } })], [null, null])
+  const u = (kv) => P.bolagsUnderlag({ ...stortBolag, kvartal: kv, kurs: 487, riktkurs: 433.6, analytiker: 51 })
+  assert.ok(u(k).includes('driften senaste kvartalet: 96,0 miljoner dollar, mot 309,0 miljoner dollar') && u(k).includes('482,0 miljoner dollar, så det mesta kom från annat'))
+  assert.ok(!u({ ...k, netto: 80e6 }).includes('annat än driften') && !u(null).includes('driften'))
+  assert.ok(u({ ...k, drift: -5e6, netto: 3e6 }).includes('minus 5,0 miljoner dollar') && u({ ...k, drift: -5e6, netto: 3e6 }).includes('annat än driften'))
+  assert.ok(u(k).includes('11,0 % under dagens kurs (51 analytiker). Snittet släpar efter'))
+  assert.ok(!P.bolagsUnderlag({ ...stortBolag, kurs: 400, riktkurs: 433.6 }).includes('släpar'))
+})
+
+await test('tveksamt och avstå är olika svar', () => {
+  const s = (v, l) => P.slutsats(kor(chef(v, l)))
+  assert.deepEqual([s('tveksamt', 'tveksamt'), s('avsta', 'tveksamt'), s('avsta', 'avsta'), s('rimligt', 'avsta')], ['tveksam', 'tveksam', 'inget', 'veckor'])
 })
 
 await test('bolagets siffror blir begripliga', () => {
@@ -263,6 +282,10 @@ await test('varningen i SEC-rapporten: standardtext räknas inte, bara när bola
   ]
   for (const t of ja) assert.ok(hittaOverlevnad(t), t)
   for (const t of nej) assert.equal(hittaOverlevnad(t), null, t)
+  // En punkt ur en lista duger om inget annat finns, men då utan prick och semikolon
+  const punkt = '•The substantial doubt about our ability to continue as a going concern;'
+  assert.equal(hittaOverlevnad(punkt), 'The substantial doubt about our ability to continue as a going concern')
+  assert.equal(hittaOverlevnad(`${punkt}\n${ja[0]}`), ja[0])
   assert.equal(hittaOverlevnad(rensaHtml('<p>Losses raise <b>substantial</b>&nbsp;doubt about our ability to continue as a <i>going&#160;concern</i>.</p>')), 'Losses raise substantial doubt about our ability to continue as a going concern.')
   assert.equal(senasteRapport({ cik: '1', filings: { recent: { form: ['4', '8-K'], primaryDocument: ['a', 'b'] } } }), null)
   assert.equal(senasteRapport({}), null)
@@ -491,8 +514,8 @@ await test('ett bolag på väg att dö får avstå, med citatet ur SEC-rapporten
   assert.equal(r.rapport.citat, 'This raises substantial doubt as to the Company’s ability to continue as a going concern.')
   assert.deepEqual([r.rapport.typ, r.rapport.datum, r.rapport.lank], ['10-Q', '2026-11-06', 'https://www.sec.gov/Archives/edgar/data/77/000119312526451929/solx-10q.htm'])
   const u = Object.fromEntries(yahoo.anrop.map((x) => [x.roll, x.underlag]))
-  for (const roll of ['Bolagsagenten', 'Skeptikern', 'Chefen']) assert.ok(u[roll].includes('VARNING: I sin senaste rapport') && u[roll].includes('23 gånger'), roll)
-  assert.ok(!u.Kursagenten.includes('VARNING') && u.Kursagenten.includes('under 1 dollar') && /två veckorna: 1,\d gånger så hög som månaderna innan, och \d+ % av den/.test(u.Kursagenten), u.Kursagenten)
+  for (const roll of ['Bolagsagenten', 'Skeptikern', 'Chefen']) assert.ok(u[roll].includes('osäkert om det kan leva vidare') && u[roll].includes('23 gånger') && !u[roll].includes('VARNING'), roll)
+  assert.ok(!u.Kursagenten.includes('leva vidare') && u.Kursagenten.includes('under 1 dollar') && /två veckorna: 1,\d gånger så hög som månaderna innan\. Bara \d+ % av den/.test(u.Kursagenten), u.Kursagenten)
   assert.ok(yahoo.sec.every(([, ua]) => ua === 'vtrapp jag@example.com'))
   // En läst rapport hämtas inte igen
   const lasningar = () => yahoo.sec.filter(([p]) => p.endsWith('.htm')).length
@@ -525,9 +548,9 @@ await test('standardtext hos SEC ger ingen varning, och är SEC nere fortsätter
 await test('med Gemini-nyckel går Skeptikern och Chefen dit, med Groq som reserv', async () => {
   process.env.GEMINI_API_KEY = 'test'
   const kvot = (id) => JSON.stringify([{ error: { code: 429, status: 'RESOURCE_EXHAUSTED', details: [{ violations: [{ quotaId: `GenerateRequests${id}PerProjectPerModel-FreeTier` }] }] } }])
-  const granska = async (fel, overlast = 0) => {
+  const granska = async (fel, overlast = 0, hanger = []) => {
     yahoo.anrop = []
-    yahoo.gemini = { fel, overlast }
+    yahoo.gemini = { fel, overlast, hanger }
     await api('POST', 'panel/UPPAT', { igen: true })
     const p = await vantaPanel('UPPAT')
     assert.equal(p.status, 'klar', p.fel)
@@ -548,6 +571,14 @@ await test('med Gemini-nyckel går Skeptikern och Chefen dit, med Groq som reser
   g = await granska(undefined, 99)
   assert.deepEqual(g.modeller, [0, 1].flatMap(() => [...Array(3).fill('gemini-4-hydrogen'), 'gemini-3.8-flash']))
   assert.equal(g.r.av.byte, 'gemini-4-hydrogen var överbelastad')
+
+  // För långsam: nästa Gemini tar över, och Chefen behöver inte vänta på den långsamma igen
+  process.env.GEMINI_TIMEOUT_MS = '150'
+  g = await granska(undefined, 0, ['gemini-4-hydrogen'])
+  delete process.env.GEMINI_TIMEOUT_MS
+  assert.deepEqual(g.modeller, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.8-flash'])
+  assert.equal(g.r.av.byte, 'gemini-4-hydrogen hann inte svara')
+  glomVila()
 
   // Dagskvoten slut på den första: nästa modell tar över, och den första får vara i fred
   g = await granska({ 'gemini-4-hydrogen': [429, kvot('PerDay')] })
@@ -584,7 +615,7 @@ await test('kortet, köpet och Discord får med panelens svar', async () => {
   assert.ok(t.includes('-# Emot: Priset är redan 6,8 gånger'))
   // LUGN har rapport om fyra dagar: Vakten sänker, och då får texten inte låta som ett ja
   const rad = t.slice(t.indexOf('[LUGN]', t.indexOf('🧗'))).split('\n')
-  assert.ok(rad[0].includes('panelen avstår') && rad[1].includes('50- och 200-dagarssnittet') && rad[2].includes('Rapporten kommer inom en vecka'), rad.slice(0, 3).join('|'))
+  assert.ok(rad[0].includes('panelen tvekar') && rad[1].includes('50- och 200-dagarssnittet') && rad[2].includes('Rapporten kommer inom en vecka'), rad.slice(0, 3).join('|'))
   const [, k] = await api('POST', 'kop', { symbol: 'UPPAT', plan: 'veckor' })
   assert.equal(k.kop.plan, 'veckor')
   await api('PATCH', `innehav/${k.kop.id}`, { plan: 'trams' })

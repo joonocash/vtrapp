@@ -64,7 +64,9 @@ export function hittaOverlevnad(text) {
       && !VILLKOR.test(fore) && !NEKAR.test(fore) && !LARARTEXT.test(m)) traff.push(m);
   }
   if (!traff.length) return null;
-  const bast = traff.find((m) => m.length >= 60 && m.length <= 320) || traff[0];
+  // Helst en hel mening. Första träffen är ofta en punkt i en lista över risker.
+  const bast = traff.find((m) => /^[A-Z“"].*[.!]["”]?$/.test(m) && m.length >= 60 && m.length <= 320)
+    || traff[0].replace(/^[^\p{L}“"]+/u, '').replace(/[;,]$/, '');
   return bast.length > 320 ? `${bast.slice(0, 319).trim()}…` : bast;
 }
 

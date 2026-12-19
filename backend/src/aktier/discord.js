@@ -39,6 +39,7 @@ export const PASSAR = {
   veckor: '⏱️ passar några veckor',
   lang: '🌳 passar ett år eller mer',
   bada: '⏱️🌳 passar både kort och långt',
+  tveksam: '🤔 panelen tvekar',
   inget: '✋ panelen avstår',
 };
 function plan(r) {

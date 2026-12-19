@@ -128,6 +128,12 @@ export function groqSvar(kropp, lage = {}) {
   return { roll, svar: { ...svar, ...lage[roll] } }
 }
 
+// Yahoos kvartalssiffror: samma kvartal förra året, ett däremellan och det senaste
+export function kvartal(drift, netto) {
+  const serie = (namn, varden) => ({ meta: { symbol: ['X'], type: [namn] }, timestamp: [1, 2, 3], [namn]: varden.map((raw, i) => (raw == null ? null : { asOfDate: ['2025-10-31', '2026-07-31', '2026-10-31'][i], periodType: '3M', currencyCode: 'USD', reportedValue: { raw, fmt: String(raw) } })) })
+  return { timeseries: { result: [serie('quarterlyNetIncome', netto), serie('quarterlyOperatingIncome', drift)], error: null } }
+}
+
 // Låtsas-SEC: bara SOLX har en rapport, och den har varningen gömd bland standardtexten
 const SEC = {
   '/files/company_tickers.json': { 0: { cik_str: 77, ticker: 'SOLX', title: 'SOLX' }, 1: { cik_str: 78, ticker: 'NERAT', title: 'NERAT' } },
@@ -135,7 +141,7 @@ const SEC = {
   '/submissions/CIK0000000078.json': { cik: '0000000078', filings: { recent: { form: ['10-K'], filingDate: ['2026-03-01'], accessionNumber: ['0000000078-26-000001'], primaryDocument: ['nerat-10k.htm'] } } },
 }
 const RAPPORT = {
-  '/Archives/edgar/data/77/000119312526451929/solx-10q.htm': '<html><ix:header>Substantial doubt about going concern, dolt.</ix:header><p>We evaluate whether conditions raise substantial doubt about our ability to continue as a going&nbsp;concern.</p><p>The Company has <b>recurring</b> losses. This raises substantial doubt as to the Company&#8217;s ability to continue as a <span>going concern</span>. More text.</p></html>',
+  '/Archives/edgar/data/77/000119312526451929/solx-10q.htm': '<html><ix:header>Substantial doubt about going concern, dolt.</ix:header><li>&#8226;The substantial doubt about our ability to continue as a going concern due to our history of losses;</li><p>We evaluate whether conditions raise substantial doubt about our ability to continue as a going&nbsp;concern.</p><p>The Company has <b>recurring</b> losses. This raises substantial doubt as to the Company&#8217;s ability to continue as a <span>going concern</span>. More text.</p></html>',
   '/Archives/edgar/data/78/000000007826000001/nerat-10k.htm': '<p>If we cannot borrow, this could raise substantial doubt about our ability to continue as a going concern.</p>',
 }
 
@@ -149,6 +155,11 @@ export function startaYahoo(port = 0) {
     if (u.pathname.startsWith('/v8/finance/chart/')) {
       const c = chart(decodeURIComponent(u.pathname.split('/').pop()))
       return c ? svara(200, c) : svara(404, { chart: { result: null, error: { code: 'Not Found', description: 'No data found' } } })
+    }
+    if (u.pathname.startsWith('/ws/fundamentals-timeseries/')) {
+      const s = decodeURIComponent(u.pathname.split('/').pop())
+      if (!BOLAG[s] || s === 'QSX') return svara(404, {})
+      return svara(200, kvartal(...(s === 'LUGN' ? [[309e6, null, 96e6], [334e6, 400e6, 482e6]] : [[2e8, 2.1e8, 2.6e8], [1.5e8, 1.6e8, 2e8]])))
     }
     if (u.pathname.startsWith('/v10/finance/quoteSummary/')) {
       const b = bolag(decodeURIComponent(u.pathname.split('/').pop()))
@@ -167,6 +178,7 @@ export function startaYahoo(port = 0) {
         const lage = server.gemini || {}
         const { roll, svar } = groqSvar(kropp, lage.svar)
         server.anrop?.push({ roll, modell: kropp.model, tjanst: 'Gemini', tank: kropp.reasoning_effort, underlag: kropp.messages[1].content })
+        if (lage.hanger?.includes(kropp.model)) return undefined // svarar aldrig
         if (lage.overlast > 0 && kropp.model === 'gemini-4-hydrogen') {
           lage.overlast -= 1
           return svara(503, [{ error: { code: 503, status: 'UNAVAILABLE' } }])
