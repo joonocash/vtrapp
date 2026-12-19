@@ -95,7 +95,33 @@ await test('Avanza-länken: sparad först, sen känt nummer, sen sökning', () =
   assert.deepEqual(A.avanzaFalt('TENB', {}, 'Tenable Holdings, Inc.'), { avanza: 'https://www.avanza.se/sok.html', harLank: false, sokord: 'Tenable' })
   assert.equal(A.avanzaFalt('QS', {}, 'QuantumScape Corporation').sokord, 'QuantumScape')
   assert.equal(A.avanzaFalt('COST', {}, 'Costco Wholesale Corporation').sokord, 'Costco Wholesale')
+  assert.equal(A.avanzaFalt('KO', {}, 'Coca-Cola Company (The)').sokord, 'Coca-Cola')
   assert.equal(A.avanzaFalt('XYZ').sokord, 'XYZ')
+})
+
+await test('bara rubriker som handlar om bolaget, inga köptips', () => {
+  const kvar = (symbol, namn, ...rubriker) => A.omBolaget(rubriker.map((rubrik) => ({ rubrik })), symbol, namn).map((n) => rubriker.indexOf(n.rubrik))
+  // Riktiga rubriker från provkörningen den 19 december
+  assert.deepEqual(kvar('KO', 'Coca-Cola Company (The)',
+    'Coca-Cola (KO) Could Be 6% Undervalued On Nordic Bottling Realignment',
+    "Coca-Cola Stock Has Survived Every Crash Since 1919. Here's How It Held Up in the Last 3.",
+    'Their House Is Paid Off and Two Pensions Cover the Bills. A $350,000 Dividend Portfolio Is Their Travel Fund',
+    "Warren Buffett's Most Timeless Investing Rule Points Straight to These 3 Stocks",
+    '3 Dividend Stocks to Buy in 2027 and Hold Until 2032 (or Later)'), [1])
+  assert.deepEqual(kvar('PANW', 'Palo Alto Networks, Inc.',
+    'Palo Alto Networks vs. Atlassian: Which Stock Is a Better Buy for 2027?',
+    'Okta Stock: CFO Sold $11.8 Million 2 Days Before Cyber Stocks Took Off',
+    'Wells Fargo Raises Its Palo Alto Networks Target to $540. Is It Still Too Low?',
+    'Mobile Security Software Market Forecast to Grow from $12.70 Billion (2025) to $44.37 Billion by 2034, Profiling Microsoft, Palo Alto Networks, CrowdStrike & 7 Other Key Players',
+    'PANW Stock Jumps 7% on Wedbush Top Pick, Clutch Deal'), [2, 4])
+  assert.deepEqual(kvar('ASTS', 'AST SpaceMobile, Inc.',
+    'Intuitive Machines Is Down 33% in 2026: Dead Money, or Due for a Bounce?',
+    'Hold AST SpaceMobile Near $26: Why 670% Trailing Growth Still Faces a $628M Reality Check',
+    "SPCX Outruns PL And RKLB But Can't Catch ASTS In This Week's Space Race"), [1, 2])
+  assert.deepEqual(kvar('ASTI', 'Ascent Solar Technologies, Inc', 'SolarEdge Technologies (SEDG) Q3 Earnings Surpass Estimates', 'Ascent Solar Technologies Inc. (ASTI) Reports Q3 Loss'), [1])
+  assert.deepEqual(kvar('GOOGL', 'Alphabet Inc.', 'Google wins appeal', 'Microsoft earnings'), [0])
+  assert.deepEqual(kvar('AMAT', 'Applied Materials, Inc.', 'Applied Digital soars', 'Applied Materials beats', 'AMAT falls'), [1, 2])
+  assert.deepEqual(kvar('T', 'AT&T Inc.', 'T cells and cancer', 'AT&T (T) settles', 'NYSE: T rises'), [1, 2])
 })
 
 await test('facit jämför förslagen med index', () => {
@@ -241,16 +267,18 @@ await test('kvartalet: driften jämförs med året innan, och vinst från annat 
   assert.deepEqual(k, { datum: '2026-10-31', drift: 96e6, driftForra: 309e6, netto: 482e6 })
   assert.deepEqual([A.lasKvartal({}), A.lasKvartal({ timeseries: { result: [{ meta: {} }] } })], [null, null])
   const u = (kv) => P.bolagsUnderlag({ ...stortBolag, kvartal: kv, kurs: 487, riktkurs: 433.6, analytiker: 51 })
-  assert.ok(u(k).includes('Själva driften gick med vinst senaste kvartalet, 96,0 miljoner dollar. Det är 69 % mindre än samma kvartal förra året (309,0 miljoner dollar)') && u(k).includes('482,0 miljoner dollar, så det mesta kom från annat'), u(k))
+  assert.ok(u(k).includes('Vinsten från själva driften var 96,0 miljoner dollar senaste kvartalet. Den är 69 % lägre än samma kvartal förra året (309,0 miljoner dollar)') && u(k).includes('Hela vinsten samma kvartal var 482,0 miljoner dollar, så det mesta kom från annat'), u(k))
   assert.ok(!u({ ...k, netto: 80e6 }).includes('annat än driften') && !u(null).includes('driften'))
   const d = (drift, driftForra) => u({ ...k, drift, driftForra, netto: 3e6 })
-  assert.ok(d(-5e6, 309e6).includes('gick med förlust senaste kvartalet, 5,0 miljoner dollar. Samma kvartal förra året gick den med vinst, 309,0 miljoner') && d(-5e6, 309e6).includes('annat än driften'))
-  assert.ok(d(-5e6, -2e6).includes('gick med förlust senaste kvartalet, 5,0 miljoner dollar. Det är 150 % mer än samma kvartal'))
-  assert.ok(d(50e6, 9.8e6).includes('5,1 gånger så mycket som') && d(50e6, 49.5e6).includes('ungefär lika mycket som') && !d(50e6, null).includes('förra året ('))
+  assert.ok(d(-5e6, 309e6).includes('gick med förlust senaste kvartalet: 5,0 miljoner dollar. Samma kvartal förra året var det en vinst på 309,0 miljoner') && d(-5e6, 309e6).includes('annat än driften'))
+  assert.ok(d(-5e6, -2e6).includes('gick med förlust senaste kvartalet: 5,0 miljoner dollar. Förlusten är 150 % större än samma kvartal') && d(5e6, -2e6).includes('var det en förlust på 2,0 miljoner'))
+  assert.ok(d(50e6, 9.8e6).includes('5,1 gånger så stor som') && d(50e6, 49.5e6).includes('ungefär lika stor som') && !d(50e6, null).includes('förra året ('))
   const kort = (manad) => P.kursUnderlag({ kurs: 50, manad })
   assert.ok(kort(47).includes('Upp 47,0 % på en månad\nKursen har alltså rusat') && !kort(12).includes('rusat'))
   assert.ok(u(k).includes('11,0 % under dagens kurs (51 analytiker). Snittet släpar efter'))
-  assert.ok(!P.bolagsUnderlag({ ...stortBolag, kurs: 400, riktkurs: 433.6 }).includes('släpar'))
+  const rikt = (x) => P.bolagsUnderlag({ ...stortBolag, kurs: 400, riktkurs: 433.6, analytiker: 25, ...x })
+  assert.ok(rikt().includes('8,4 % över dagens kurs (25 analytiker)') && !rikt().includes('släpar'))
+  for (const x of [{ analytiker: 1 }, { analytiker: undefined }, { riktkurs: 400 * 27.9 }, { riktkurs: undefined }]) assert.ok(!rikt(x).includes('riktkurs'), JSON.stringify(x))
 })
 
 await test('Nyhetsagenten kan bara varna för riktiga skäl som syns i en rubrik', () => {
@@ -261,6 +289,13 @@ await test('Nyhetsagenten kan bara varna för riktiga skäl som syns i en rubrik
   assert.equal(v('vd slutar', 'CEO to step down'), 'vd slutar')
   for (const x of ['nyemission', 'utredning', 'konkursrisk', true, 'Nvidia faller', null, undefined]) assert.equal(v(x, 'Nvidia Selloff Puts Palo Alto Networks Stock In Focus'), null, String(x))
   assert.equal(kor(chef('rimligt', 'rimligt'), { varning: 'nyemission' }).sparrar[0], 'Nyheterna varnar för nyemission')
+})
+
+await test('Skeptikern får bara säga låt bli när något pekar på riktig fara', () => {
+  const bolag = { ...stortBolag, netto: -628e6, rorelsekassa: -3e8, kassaflode: -1.87e9, kassa: 2.8e9 } // 18 månader
+  const f = (x) => P.riktigFara({ tal: { kurs: 26 }, bolag, rapport: { citat: null }, nyheter: [], ...x })
+  assert.equal(f(), false)
+  for (const x of [{ tal: { kurs: 0.7 } }, { bolag: { ...bolag, kassa: 1e9 } }, { rapport: { citat: 'x' } }, { rapport: { fel: 'x' } }, { bolag: null }, { nyheter: [{ rubrik: 'DOJ probes X over fraud' }] }]) assert.equal(f(x), true, JSON.stringify(x))
 })
 
 await test('tveksamt och avstå är olika svar', () => {
@@ -458,6 +493,7 @@ await test('utan nyckel säger panelen vad som saknas', async () => {
 await test('panelen: varje agent får bara sitt eget underlag', async () => {
   process.env.GROQ_API_KEY = 'test'
   yahoo.anrop = []
+  yahoo.groq = { svar: { Skeptikern: { allvar: 3 } } }
   assert.equal((await api('POST', 'panel/UPPAT'))[0], 202)
   assert.equal((await api('POST', 'panel/UPPAT'))[0], 202) // dubbelklick startar inte om
   const p = await vantaPanel('UPPAT')
@@ -467,6 +503,8 @@ await test('panelen: varje agent får bara sitt eget underlag', async () => {
   assert.deepEqual(r.rapporter.map((x) => x.id), ['nyheter', 'bolag', 'kurs', 'skeptiker'])
   assert.deepEqual(r.rapporter.flatMap((x) => x.okanda), [])
   assert.equal(yahoo.anrop.length, 5)
+  // Utan riktig fara blir Skeptikerns 3 en 2, och sänker inte svaret till avstå
+  assert.equal(r.rapporter[3].allvar, 2)
   const u = Object.fromEntries(yahoo.anrop.map((x) => [x.roll, x]))
   assert.ok(u.Nyhetsagenten.underlag.includes('raises full-year') && !u.Nyhetsagenten.underlag.includes('%'))
   assert.ok(u.Bolagsagenten.underlag.includes('upp 18,4 %') && !u.Bolagsagenten.underlag.includes('tre månader'))
@@ -584,17 +622,24 @@ await test('med Gemini-nyckel går alla dit, med Groq som sista reserv', async (
   g = await granska(undefined, 2)
   assert.deepEqual(g.modeller, Array(4).fill('gemini-4-hydrogen'))
   assert.deepEqual([g.r.av, g.r.rapporter[3].av], Array(2).fill({ tjanst: 'Gemini', modell: 'gemini-4-hydrogen' }))
-  // Överbelastad hela tiden: nästa tar över, men Chefen får också försöka
+  // Överbelastad hela tiden: nästa tar över, och den överbelastade får vila
   g = await granska(undefined, 99)
-  assert.deepEqual(g.modeller, [0, 1].flatMap(() => [...Array(3).fill('gemini-4-hydrogen'), 'gemini-3.8-flash']))
+  assert.deepEqual(g.modeller, [...Array(3).fill('gemini-4-hydrogen'), 'gemini-3.8-flash', 'gemini-3.8-flash'])
   assert.equal(g.r.av.byte, 'gemini-4-hydrogen var överbelastad')
+  glomVila()
 
   // För långsam: nästa Gemini tar över, och Chefen behöver inte vänta på den långsamma igen
-  process.env.GEMINI_TIMEOUT_MS = '150'
+  process.env.GEMINI_TID_MS = '400'
   g = await granska(undefined, 0, ['gemini-4-hydrogen'])
-  delete process.env.GEMINI_TIMEOUT_MS
   assert.deepEqual(g.modeller, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.8-flash'])
   assert.equal(g.r.av.byte, 'gemini-4-hydrogen hann inte svara')
+  glomVila()
+  // Båda de stora för långsamma: de delar på tiden, och sen gör den lilla jobbet direkt
+  const t0 = Date.now()
+  g = await granska(undefined, 0, ['gemini-4-hydrogen', 'gemini-3.8-flash'])
+  assert.deepEqual(g.modeller, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite'])
+  assert.ok(Date.now() - t0 < 1500, `tog ${Date.now() - t0} ms`)
+  delete process.env.GEMINI_TID_MS
   glomVila()
 
   // Dagskvoten slut på den första: nästa modell tar över, och den första får vara i fred

@@ -1,6 +1,6 @@
 // Samlar in allt om en aktie och låter panelen granska den. Används av sajten
 // (routes/aktier.js) och av provkommandot (prov.js). Sparar ingenting.
-import { bedom, nyckeltal } from './analys.js';
+import { bedom, nyckeltal, omBolaget } from './analys.js';
 import { hamtaBolag, hamtaChart, hamtaNyheter } from './yahoo.js';
 import { kollaRapport } from './sec.js';
 import { korPanel } from './panel.js';
@@ -21,13 +21,14 @@ async function rapporten(symbol, bolag) {
 // Ger { resultat, data }. data är det som panelen byggde sitt underlag av.
 export async function granskaAktie(symbol, vidSteg) {
   const bolaget = hamtaBolag(symbol).catch((err) => { console.warn(`[aktier] inga bolagssiffror för ${symbol}:`, err.message); return null; });
-  const [c, bolag, rapport, nyheter] = await Promise.all([
+  const [c, bolag, rapport, rubriker] = await Promise.all([
     hamtaChart(symbol),
     bolaget,
     bolaget.then((b) => rapporten(symbol, b)),
-    hamtaNyheter(symbol, 8).catch(() => []),
+    hamtaNyheter(symbol, 20).catch(() => []),
   ]);
   const tal = nyckeltal(c);
+  const nyheter = omBolaget(rubriker, symbol, c.namn).slice(0, 8);
   const data = { symbol, namn: c.namn, valuta: c.valuta, tal, bedomning: bedom(tal), bolag, rapport, nyheter };
   return { resultat: await korPanel(data, vidSteg), data };
 }

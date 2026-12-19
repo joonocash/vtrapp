@@ -26,21 +26,22 @@ function belopp(x, valuta = 'USD') {
 }
 const ganger = (x) => (x >= 10 ? Math.round(x) : sv(x));
 
-// "69 % mindre än", "5,1 gånger så mycket som". Båda ska vara över noll.
-function jamfort(nu, da) {
+// "69 % lägre än", "5,1 gånger så stor som". Båda ska vara över noll.
+function jamfort(nu, da, mer, mindre) {
   const x = nu / da;
-  if (x >= 3) return `${ganger(x)} gånger så mycket som`;
-  if (Math.abs(x - 1) < 0.03) return 'ungefär lika mycket som';
-  return `${Math.round(Math.abs(x - 1) * 100)} % ${x > 1 ? 'mer' : 'mindre'} än`;
+  if (x >= 3) return `${ganger(x)} gånger så stor som`;
+  if (Math.abs(x - 1) < 0.03) return 'ungefär lika stor som';
+  return `${Math.round(Math.abs(x - 1) * 100)} % ${x > 1 ? mer : mindre} än`;
 }
 
 // Utskrivet i ord, för AI:n har läst fel på tecken och på vilket kvartal som jämförs
 function driften({ drift, driftForra: da }, kr) {
-  const ord = (x) => (x >= 0 ? 'vinst' : 'förlust');
-  const nu = `Själva driften gick med ${ord(drift)} senaste kvartalet, ${kr(Math.abs(drift))}`;
+  const vinst = drift >= 0;
+  const nu = vinst ? `Vinsten från själva driften var ${kr(drift)} senaste kvartalet` : `Själva driften gick med förlust senaste kvartalet: ${kr(-drift)}`;
   if (!finns(da) || !da) return nu;
-  if (ord(drift) !== ord(da)) return `${nu}. Samma kvartal förra året gick den med ${ord(da)}, ${kr(Math.abs(da))}`;
-  return `${nu}. Det är ${jamfort(Math.abs(drift), Math.abs(da))} samma kvartal förra året (${kr(Math.abs(da))})`;
+  if (vinst !== da > 0) return `${nu}. Samma kvartal förra året var det en ${vinst ? 'förlust' : 'vinst'} på ${kr(Math.abs(da))}`;
+  const mot = jamfort(Math.abs(drift), Math.abs(da), vinst ? 'högre' : 'större', vinst ? 'lägre' : 'mindre');
+  return `${nu}. ${vinst ? 'Den' : 'Förlusten'} är ${mot} samma kvartal förra året (${kr(Math.abs(da))})`;
 }
 
 // Hur många månader kassan räcker i dagens takt, eller null om bolaget inte bränner pengar.
@@ -77,7 +78,7 @@ export function bolagsUnderlag(b) {
     finns(b.netto) && `${b.netto < 0 ? 'Förlust' : 'Vinst'} senaste året: ${kr(Math.abs(b.netto))}`,
     finns(b.vinsttillvaxt) && `Vinst per aktie mot samma kvartal förra året: ${b.vinsttillvaxt >= 0 ? 'upp' : 'ner'} ${andel(Math.abs(b.vinsttillvaxt))}`,
     k && driften(k, kr),
-    k && k.netto > 0 && k.netto > 2 * k.drift && `Vinsten samma kvartal var ${kr(k.netto)}, så det mesta kom från annat än driften, till exempel skatt eller engångsposter`,
+    k && k.netto > 0 && k.netto > 2 * k.drift && `Hela vinsten samma kvartal var ${kr(k.netto)}, så det mesta kom från annat än driften, till exempel skatt eller engångsposter`,
     finns(b.marginal) && (b.marginal < -1
       ? `Förlusten är ${ganger(-b.marginal)} gånger så stor som försäljningen`
       : `Vinstmarginal: ${b.marginal < 0 ? 'minus ' : ''}${andel(Math.abs(b.marginal))}${b.marginal < 0 ? ' (går med förlust)' : ''}`),
@@ -87,7 +88,8 @@ export function bolagsUnderlag(b) {
     finns(b.skuld) && `Skulder: ${kr(b.skuld)}`,
     finns(b.pe) && b.pe > 0 && `P/E på väntad vinst: ${sv(b.pe)}`,
     finns(b.ps) && `Pris mot försäljning (P/S): ${sv(b.ps)}`,
-    finns(b.riktkurs) && finns(b.kurs) && `Analytikernas snittriktkurs: ${sv(Math.abs(b.riktkurs / b.kurs - 1) * 100)} % ${b.riktkurs >= b.kurs ? 'över' : 'under'} dagens kurs (${b.analytiker || 'okänt antal'} analytiker)${b.riktkurs < b.kurs ? '. Snittet släpar efter när en kurs rusat, så det behöver inte betyda att de räknar med ett fall' : ''}`,
+    // Färre än tre analytiker, eller helt orimligt (gammal riktkurs från före en hopslagning av aktier)
+    b.analytiker >= 3 && b.riktkurs > b.kurs / 5 && b.riktkurs < b.kurs * 3 && `Analytikernas snittriktkurs: ${sv(Math.abs(b.riktkurs / b.kurs - 1) * 100)} % ${b.riktkurs >= b.kurs ? 'över' : 'under'} dagens kurs (${b.analytiker} analytiker)${b.riktkurs < b.kurs ? '. Snittet släpar efter när en kurs rusat, så det behöver inte betyda att de räknar med ett fall' : ''}`,
     finns(b.blankat) && `Andel blankade aktier: ${andel(b.blankat)}`,
   ].filter(Boolean);
   // Bara namn och bransch räcker inte för att bedöma ett bolag
@@ -96,7 +98,7 @@ export function bolagsUnderlag(b) {
 
 // Den rad alla som ser bolagets siffror får när SEC-rapporten innehåller varningen
 export const rapportUnderlag = (r) => (r?.citat
-  ? `Bolaget skriver självt i sin senaste rapport (${r.datum}) att det är osäkert om det kan leva vidare. Det väger tyngre än allt annat.`
+  ? `Bolaget skriver självt i sin senaste rapport (${r.datum}) att det är osäkert om det kan leva vidare.`
   : '');
 
 const volymOrd = (x, an) => (x >= 1.25 ? `${sv(x)} gånger så hög som ${an}`
@@ -152,13 +154,14 @@ const ROLLER = {
   nyheter: `Du är Nyhetsagenten och ser bara rubriker. Är nyheterna bra eller dåliga för just det här bolaget?
 Nyheter om andra bolag eller hela börsen räknas inte. Finns det bara sådana är betyget 0.
 varning är "nyemission", "utredning", "sänkt prognos", "konkursrisk" eller "vd slutar" om en rubrik säger att det gäller just det här bolaget, annars null.
-Skriv vad den viktigaste nyheten är, till exempel ett uppköp eller en rapport. Skriv aldrig bara att nyheterna är bra eller dåliga.
+Skriv med egna ord på svenska vad den viktigaste nyheten är, till exempel ett uppköp eller en rapport. Skriv aldrig bara att nyheterna är bra eller dåliga.
+Rubriker som tycker eller frågar något är åsikter, inte nyheter. Finns det bara sådana, säg det.
 Rubriker från advokatbyråer som söker aktieägare är reklam och säger nästan inget. Är rubrikerna gamla eller inte om bolaget, säg det.
 {"betyg": heltal -2 till 2, "text": "...", "varning": "..." eller null}`,
   bolag: `Du är Bolagsagenten och ser bara bolagets siffror, inte hur kursen rört sig.
 Är det ett bolag man kan äga i flera år? Växer det, tjänar det pengar, klarar det sina skulder och är priset rimligt?
-Går det med förlust är frågan hur länge kassan räcker. Faller resultatet från driften är det viktigare än att vinsten stiger.
-Skriver bolaget självt att det är osäkert om det kan leva vidare är betyget -2, och då ska texten handla om det.
+Går det med förlust är frågan hur länge kassan räcker. Faller vinsten från driften är det viktigare än att hela vinsten stiger.
+Skriver bolaget självt att det är osäkert om det kan leva vidare är betyget -2. Skriv det, och hur länge kassan räcker.
 {"betyg": heltal -2 till 2, "text": "..."}`,
   kurs: `Du är Kursagenten och ser bara kurs och volym. Hur ser läget ut för de närmaste veckorna?
 Är trenden hel, har den rusat för fort, hur mycket brukar den svänga, kommer det en rapport snart?
@@ -166,7 +169,9 @@ Står det i underlaget att volymen är ett litet plus eller minus tar du med det
 {"betyg": heltal -2 till 2, "text": "..."}`,
   skeptiker: `Du är Skeptikern. Hitta det starkaste skälet att INTE köpa just den här aktien nu. Var konkret.
 Skriv aldrig bara att kursen kan falla, det gäller alla aktier. En liten kassa är bara ett problem om den tar slut snart.
-allvar: 1 = vanlig risk, 2 = bör få en att tveka, 3 = låt bli.
+allvar 1 = vanlig risk.
+allvar 2 = bör få en att tveka, till exempel hög värdering, stora förluster eller en kurs som faller.
+allvar 3 = bara om bolaget kan gå under, misstänks för fusk eller kan kastas ut från börsen.
 {"allvar": 1, 2 eller 3, "text": "..."}`,
   chef: `Du är Chefen. Väg ihop granskarnas rapporter och svara för två sätt att köpa:
 veckor = äga i ungefär 2 till 8 veckor. Där väger kurs och nyheter tyngst.
@@ -188,6 +193,17 @@ const VARNINGAR = {
 export function lasVarning(x, nyheter) {
   const skal = Object.keys(VARNINGAR).find((v) => v === String(x ?? '').toLowerCase().trim());
   return skal && nyheter.some((n) => VARNINGAR[skal].test(n.rubrik)) ? skal : null;
+}
+
+// Får Skeptikern säga 3, "låt bli"? Bara om något i underlaget pekar på riktig fara, annars
+// räcker stora förluster för att den ska säga nej till allt som inte redan tjänar pengar.
+// Går det inte att kolla litar vi på Skeptikern.
+export function riktigFara({ tal, valuta = 'USD', bolag, rapport, nyheter }) {
+  const manader = kassaManader(bolag);
+  return Boolean(!bolag || rapport?.fel || rapport?.citat
+    || (valuta === 'USD' && tal.kurs < 1)
+    || (manader != null && manader < 12)
+    || nyheter.some((n) => VARNINGAR.utredning.test(n.rubrik) || VARNINGAR.konkursrisk.test(n.rubrik)));
 }
 
 export const NAMN = { nyheter: 'Nyhetsagenten', bolag: 'Bolagsagenten', kurs: 'Kursagenten', skeptiker: 'Skeptikern', chef: 'Chefen' };
@@ -318,7 +334,8 @@ export async function korPanel({ symbol, namn, valuta, tal, bedomning, bolag, ra
   const rapporter = (lista) => lista.map((r) => (r.fel ? `${r.namn}: kunde inte svara` : `${r.namn}${r.betyg != null && !r.saknas ? ` (betyg ${r.betyg} av 2)` : ''}${r.varning ? `, varnar: ${r.varning}` : ''}: ${r.text}`)).join('\n');
   const allt = `Nyheter:\n${underlag.nyheter || 'inga'}\n\nBolaget:\n${underlag.bolag || 'inga siffror'}\n\nKursen:\n${underlag.kurs}`;
 
-  const skeptiker = await agent('skeptiker', 'stor', () => allt, 1500, 'medium', (s) => ({ allvar: heltal(s.allvar, 1, 3), text: text(s.text) }));
+  const fara = riktigFara({ tal, valuta, bolag, rapport, nyheter });
+  const skeptiker = await agent('skeptiker', 'stor', () => allt, 1500, 'medium', (s) => ({ allvar: heltal(s.allvar, 1, fara ? 3 : 2), text: text(s.text) }));
   const alla = [...forsta, skeptiker];
 
   const chefUnderlag = `${rapporter(forsta)}\nSkeptikern${skeptiker.fel ? ': kunde inte svara' : ` (allvar ${skeptiker.allvar} av 3): ${skeptiker.text}`}\n\n${underlag.bolag ? `Bolaget:\n${underlag.bolag}\n\n` : ''}Kursen:\n${underlag.kurs}`;

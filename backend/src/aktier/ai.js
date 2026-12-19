@@ -67,15 +67,21 @@ async function groq({ modell, system, underlag, max, tank }) {
 }
 
 // Är modellen överbelastad (503) går samma fråga ofta igenom några sekunder senare, så den
-// får två försök till. Annars väntar vi aldrig på Gemini, utan nästa i kedjan tar vid.
+// får två försök till om tiden räcker. Annars väntar vi aldrig på Gemini, nästa tar vid.
 const OVERLAST_MS = () => (process.env.GEMINI_PAUSER || '2000,6000').split(',').map(Number);
+
+// De bästa modellerna är ofta överbelastade på gratisnivån. Tillsammans får de högst så här
+// länge på sig per fråga, sen tar den lilla över och de får vila en halvtimme.
+const TID_STORA = () => Number(process.env.GEMINI_TID_MS) || 30_000;
+const TID_LITEN = () => Number(process.env.GEMINI_TID_LITEN_MS) || 25_000;
 
 // vila = hur länge modellen (eller hela tjänsten, med alla) ska få vara i fred innan vi
 // provar den igen.
 const stopp = (text, vila, alla = false) => Object.assign(new Error(text), { vila, alla });
 
-async function gemini({ modell, system, underlag }) {
+async function gemini({ modell, system, underlag, tid, vila }) {
   const pauser = OVERLAST_MS();
+  const slut = Date.now() + tid;
   for (let i = 1; ; i += 1) {
     let r;
     let t;
@@ -90,13 +96,13 @@ async function gemini({ modell, system, underlag }) {
           ...(i === 1 && { reasoning_effort: 'medium', response_format: { type: 'json_object' } }),
           messages: [{ role: 'system', content: system }, { role: 'user', content: underlag }],
         }),
-        signal: AbortSignal.timeout(Number(process.env.GEMINI_TIMEOUT_MS) || 45_000),
+        signal: AbortSignal.timeout(Math.max(1, slut - Date.now())),
       });
       t = await r.text();
     } catch (err) {
       // För långsam: låt den modellen vila och prova nästa. Går Google inte att nå alls är det
       // ingen idé att prova fler av deras modeller.
-      throw err.name === 'TimeoutError' ? stopp(`${modell} hann inte svara`, 5 * MINUT) : stopp('Gemini går inte att nå', 5 * MINUT, true);
+      throw err.name === 'TimeoutError' ? stopp(`${modell} hann inte svara`, vila) : stopp('Gemini går inte att nå', 5 * MINUT, true);
     }
     if (r.ok) {
       try {
@@ -112,7 +118,7 @@ async function gemini({ modell, system, underlag }) {
     if (r.status === 404) throw stopp(`Gemini har ingen modell som heter ${modell}`, 60 * MINUT);
     if (r.status === 400 && i === 1) continue;
     if (r.status === 503) {
-      if (!pauser.length) throw stopp(`${modell} var överbelastad`, 0);
+      if (!pauser.length || Date.now() + pauser[0] >= slut) throw stopp(`${modell} var överbelastad`, vila);
       await sov(pauser.shift());
       i -= 1; // samma fråga igen, med tillvalen kvar
       continue;
@@ -139,11 +145,17 @@ export async function fraga({ niva, ...allt }) {
   const alla = kedja(niva);
   let byte = null;
   const start = Date.now();
+  const stora = niva === 'stor' ? STOR() : [];
   for (const k of alla) {
     const vila = k.tjanst === 'Gemini' && vilan(k);
     if (vila) { byte = vila.text; continue; }
     try {
-      const anrop = { ...allt, modell: k.modell };
+      // De stora delar på tiden som är kvar
+      const kvar = stora.length - stora.indexOf(k.modell);
+      const tider = stora.includes(k.modell)
+        ? { tid: (start + TID_STORA() - Date.now()) / kvar, vila: 30 * MINUT }
+        : { tid: TID_LITEN(), vila: 2 * MINUT };
+      const anrop = { ...allt, ...tider, modell: k.modell };
       const svar = await (k.tjanst === 'Gemini' ? gemini(anrop) : iTur(k.modell, () => groq(anrop)));
       return { svar, av: { ...k, ms: Date.now() - start, ...(byte && { byte }) } };
     } catch (err) {

@@ -259,10 +259,38 @@ export const direktLank = (symbol, sparade = {}) =>
 
 // "Tenable Holdings, Inc." -> "Tenable". Samma korta namn som Avanza brukar använda.
 export const rentNamn = (namn) => String(namn || '')
+  .replace(/\(the\)/i, '')
   .replace(/[^\p{L}\p{N}&.\- ]/gu, ' ')
   .replace(/\s+(Inc|Incorporated|Corp|Corporation|Co|Company|Ltd|Limited|Holdings|PLC|N\.V|S\.A)\b\.?/gi, '')
   .replace(/\s+/g, ' ')
   .trim();
+
+// Yahoo skickar med mycket som bara nämner aktien i förbifarten. Behåll rubriker som har
+// bolagets namn eller ticker, och släng köptips, automatiska värderingar och marknadsrapporter.
+const VANLIGA_ORD = /^(advanced|american|applied|bank|best|blue|capital|delta|digital|energy|first|general|global|gold|home|international|national|new|northern|rocket|southern|star|texas|united|western)$/i;
+const ANDRA_NAMN = { GOOGL: ['Google'], GOOG: ['Google'], META: ['Facebook'] };
+const SKRAP = [
+  /\b(under|over)valued\b|\bfair value\b|price prediction/i,
+  /\bbetter buy\b|\bbest (\w+ )?stocks?\b|\bstocks? to (buy|own|hold|watch)\b|\b\d+ (\w+ ){0,2}stocks\b/i,
+  /\b(buy|sell|own|hold) (now|today|forever|in 20\d\d)\b|should (you|i|investors) (buy|sell)/i,
+  /\bmarket (size|forecast|report|to (reach|hit|grow))\b|stock market today/i,
+  /millionaire|retire(e|es|ment)\b|dividend (portfolio|check)|warren buffett/i,
+];
+const exakt = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export function omBolaget(nyheter, symbol, namn) {
+  const ord = rentNamn(namn).split(' ').filter(Boolean);
+  const namnen = [
+    ord.slice(0, 2).join(' '),
+    ...(ord[0]?.length >= 4 && !VANLIGA_ORD.test(ord[0]) ? [ord[0]] : []),
+    ...(ANDRA_NAMN[symbol] || []),
+  ].filter((x) => x.length >= 3);
+  // Korta tickers som T och KO är också vanliga bokstäver, så de måste stå som (KO) eller NYSE: KO
+  const ticker = symbol.length <= 2 ? `[(:]\\s*${exakt(symbol)}\\b` : `(^|[^A-Za-z0-9])${exakt(symbol)}(?![A-Za-z0-9])`;
+  const namns = namnen.length ? new RegExp(`(^|[^\\p{L}])(${namnen.map(exakt).join('|')})(?!\\p{L})`, 'iu') : null;
+  const tick = new RegExp(ticker);
+  return nyheter.filter((n) => (tick.test(n.rubrik) || namns?.test(n.rubrik)) && !SKRAP.some((s) => s.test(n.rubrik)));
+}
 
 // Utan sparad länk: Avanzas söksida. Den struntar i sökord i adressen, så sidan
 // kopierar bolagsnamnet åt en i stället (sokord), klart att klistra in.
