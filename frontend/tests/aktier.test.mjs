@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import * as A from '../../backend/src/aktier/analys.js'
 import { byggDiscord, kortNamn, PASSAR, rorelse } from '../../backend/src/aktier/discord.js'
@@ -192,11 +193,11 @@ await test('Vakten kan sänka omdömet men aldrig höja det', () => {
   assert.deepEqual(t({ allvar: 3 }), ['avsta', 'avsta', 1])
   assert.deepEqual(t({ uteslut: 'kostar under 2 dollar' }), ['tveksamt', 'tveksamt', 1])
   assert.deepEqual(t({ bolag: { ...stortBolag, borsvarde: 7e6 } }), ['tveksamt', 'tveksamt', 1])
-  assert.deepEqual(t({ varning: true }), ['tveksamt', 'rimligt', 1])
+  assert.deepEqual(t({ varning: 'nyemission' }), ['tveksamt', 'rimligt', 1])
   assert.deepEqual(t({ dagarTillRapport: 4 }), ['tveksamt', 'rimligt', 1])
   assert.deepEqual(t({ dagarTillRapport: 30 }), ['rimligt', 'rimligt', 0])
   assert.deepEqual(t({ bolag: null }), ['rimligt', 'tveksamt', 1])
-  const redanNej = kor(chef('avsta', 'avsta'), { allvar: 2, varning: true, uteslut: 'handlas för lite' })
+  const redanNej = kor(chef('avsta', 'avsta'), { allvar: 2, varning: 'utredning', uteslut: 'handlas för lite' })
   assert.deepEqual([redanNej.veckor.omdome, redanNej.lang.omdome, redanNej.sparrar], ['avsta', 'avsta', []])
   const en = kor(chef('rimligt', 'rimligt'), { dagarTillRapport: 3 })
   assert.deepEqual([en.veckor.sankt.length, en.lang.sankt.length, en.bast], [1, 0, 'lang'])
@@ -240,11 +241,26 @@ await test('kvartalet: driften jämförs med året innan, och vinst från annat 
   assert.deepEqual(k, { datum: '2026-10-31', drift: 96e6, driftForra: 309e6, netto: 482e6 })
   assert.deepEqual([A.lasKvartal({}), A.lasKvartal({ timeseries: { result: [{ meta: {} }] } })], [null, null])
   const u = (kv) => P.bolagsUnderlag({ ...stortBolag, kvartal: kv, kurs: 487, riktkurs: 433.6, analytiker: 51 })
-  assert.ok(u(k).includes('driften senaste kvartalet: 96,0 miljoner dollar, mot 309,0 miljoner dollar') && u(k).includes('482,0 miljoner dollar, så det mesta kom från annat'))
+  assert.ok(u(k).includes('Själva driften gick med vinst senaste kvartalet, 96,0 miljoner dollar. Det är 69 % mindre än samma kvartal förra året (309,0 miljoner dollar)') && u(k).includes('482,0 miljoner dollar, så det mesta kom från annat'), u(k))
   assert.ok(!u({ ...k, netto: 80e6 }).includes('annat än driften') && !u(null).includes('driften'))
-  assert.ok(u({ ...k, drift: -5e6, netto: 3e6 }).includes('minus 5,0 miljoner dollar') && u({ ...k, drift: -5e6, netto: 3e6 }).includes('annat än driften'))
+  const d = (drift, driftForra) => u({ ...k, drift, driftForra, netto: 3e6 })
+  assert.ok(d(-5e6, 309e6).includes('gick med förlust senaste kvartalet, 5,0 miljoner dollar. Samma kvartal förra året gick den med vinst, 309,0 miljoner') && d(-5e6, 309e6).includes('annat än driften'))
+  assert.ok(d(-5e6, -2e6).includes('gick med förlust senaste kvartalet, 5,0 miljoner dollar. Det är 150 % mer än samma kvartal'))
+  assert.ok(d(50e6, 9.8e6).includes('5,1 gånger så mycket som') && d(50e6, 49.5e6).includes('ungefär lika mycket som') && !d(50e6, null).includes('förra året ('))
+  const kort = (manad) => P.kursUnderlag({ kurs: 50, manad })
+  assert.ok(kort(47).includes('Upp 47,0 % på en månad\nKursen har alltså rusat') && !kort(12).includes('rusat'))
   assert.ok(u(k).includes('11,0 % under dagens kurs (51 analytiker). Snittet släpar efter'))
   assert.ok(!P.bolagsUnderlag({ ...stortBolag, kurs: 400, riktkurs: 433.6 }).includes('släpar'))
+})
+
+await test('Nyhetsagenten kan bara varna för riktiga skäl som syns i en rubrik', () => {
+  const v = (x, ...rubriker) => P.lasVarning(x, rubriker.map((rubrik) => ({ rubrik })))
+  assert.equal(v('nyemission', 'Nvidia selloff', 'Ascent announces $25 million private placement'), 'nyemission')
+  assert.equal(v('Utredning', 'DOJ opens probe into Palo Alto Networks'), 'utredning')
+  assert.equal(v('sänkt prognos', 'X cuts full-year guidance'), 'sänkt prognos')
+  assert.equal(v('vd slutar', 'CEO to step down'), 'vd slutar')
+  for (const x of ['nyemission', 'utredning', 'konkursrisk', true, 'Nvidia faller', null, undefined]) assert.equal(v(x, 'Nvidia Selloff Puts Palo Alto Networks Stock In Focus'), null, String(x))
+  assert.equal(kor(chef('rimligt', 'rimligt'), { varning: 'nyemission' }).sparrar[0], 'Nyheterna varnar för nyemission')
 })
 
 await test('tveksamt och avstå är olika svar', () => {
@@ -545,7 +561,7 @@ await test('standardtext hos SEC ger ingen varning, och är SEC nere fortsätter
   process.env.SEC_KONTAKT = 'jag@example.com'
 })
 
-await test('med Gemini-nyckel går Skeptikern och Chefen dit, med Groq som reserv', async () => {
+await test('med Gemini-nyckel går alla dit, med Groq som sista reserv', async () => {
   process.env.GEMINI_API_KEY = 'test'
   const kvot = (id) => JSON.stringify([{ error: { code: 429, status: 'RESOURCE_EXHAUSTED', details: [{ violations: [{ quotaId: `GenerateRequests${id}PerProjectPerModel-FreeTier` }] }] } }])
   const granska = async (fel, overlast = 0, hanger = []) => {
@@ -554,13 +570,14 @@ await test('med Gemini-nyckel går Skeptikern och Chefen dit, med Groq som reser
     await api('POST', 'panel/UPPAT', { igen: true })
     const p = await vantaPanel('UPPAT')
     assert.equal(p.status, 'klar', p.fel)
-    return { r: p.resultat, modeller: yahoo.anrop.filter((x) => ['Skeptikern', 'Chefen'].includes(x.roll)).map((x) => x.modell) }
+    for (const x of [p.resultat, ...p.resultat.rapporter]) { assert.ok(x.av.ms >= 0); delete x.av.ms }
+    return { r: p.resultat, sma: p.resultat.rapporter.slice(0, 3).map((x) => x.av.modell), modeller: yahoo.anrop.filter((x) => ['Skeptikern', 'Chefen'].includes(x.roll)).map((x) => x.modell) }
   }
   let g = await granska()
   assert.deepEqual(g.modeller, ['gemini-4-hydrogen', 'gemini-4-hydrogen'])
   assert.deepEqual(g.r.av, { tjanst: 'Gemini', modell: 'gemini-4-hydrogen' })
-  assert.ok(yahoo.anrop.filter((x) => x.tjanst !== 'Gemini').every((x) => x.modell.includes('20b')) && yahoo.anrop.length === 5)
-  assert.equal(yahoo.anrop.at(-1).tank, 'high')
+  assert.deepEqual(g.sma, Array(3).fill('gemini-3.5-flash-lite'))
+  assert.ok(yahoo.anrop.length === 5 && yahoo.anrop.every((x) => x.tjanst === 'Gemini' && x.tank === 'medium'))
   assert.equal(g.r.bast, 'veckor', 'svaret är detsamma fast det låg i ett kodblock')
 
   // Överbelastad två gånger: tredje försöket går igenom, och det räknas inte som reserv
@@ -585,15 +602,19 @@ await test('med Gemini-nyckel går Skeptikern och Chefen dit, med Groq som reser
   assert.deepEqual(g.modeller, ['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.8-flash'])
   assert.equal(g.r.av.byte, 'Geminis gratiskvot för idag är slut')
 
-  // Båda slut: Groq
+  // Båda de bästa slut: den lilla tar över
   g = await granska({ 'gemini-3.8-flash': [429, kvot('PerDay')] })
-  assert.deepEqual(g.modeller, ['gemini-3.8-flash', 'openai/gpt-oss-120b', 'openai/gpt-oss-120b'])
+  assert.deepEqual(g.modeller, ['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.5-flash-lite'])
+
+  // Alla slut: Groq, med den lilla modellen för de tre första
+  g = await granska({ 'gemini-3.5-flash-lite': [429, kvot('PerDay')] })
+  assert.deepEqual([g.modeller, g.sma], [Array(2).fill('openai/gpt-oss-120b'), Array(3).fill('openai/gpt-oss-20b')])
   assert.deepEqual([g.r.av.tjanst, g.r.av.byte], ['Groq', 'Geminis gratiskvot för idag är slut'])
 
   // Fel nyckel: prova inte den andra modellen också
   glomVila()
-  g = await granska({ 'gemini-4-hydrogen': [400, '[{"error":{"message":"API key not valid."}}]'] })
-  assert.deepEqual(g.modeller, ['gemini-4-hydrogen', 'openai/gpt-oss-120b', 'openai/gpt-oss-120b'])
+  g = await granska({ 'gemini-3.5-flash-lite': [400, '[{"error":{"message":"API key not valid."}}]'] })
+  assert.deepEqual(g.modeller, ['openai/gpt-oss-120b', 'openai/gpt-oss-120b'])
   assert.match(g.r.av.byte, /GEMINI_API_KEY/)
 
   // Säger Google nej till tillvalen går det bra utan dem
@@ -603,6 +624,17 @@ await test('med Gemini-nyckel går Skeptikern och Chefen dit, med Groq som reser
   delete process.env.GEMINI_API_KEY
   glomVila()
   yahoo.gemini = {}
+})
+
+await test('provkommandot skriver ut allt som text och sparar inget', async () => {
+  const fore = fs.readFileSync(path.join(mapp, 'aktier.json'), 'utf8')
+  const p = spawn(process.execPath, ['src/aktier/prov.js', 'SOLX', 'uppat', 'FINNSEJ'], { cwd: new URL('../../backend', import.meta.url), env: { ...process.env, GEMINI_API_KEY: 'hemlig-nyckel' } })
+  let ut = ''
+  p.stdout.on('data', (d) => { ut += d })
+  assert.equal(await new Promise((k) => p.on('close', k)), 0)
+  for (const t of ['===== SOLX', 'Svar: inget.', 'gemini-3.5-flash-lite', 'SEC: 10-Q 2026-11-06, "This raises', 'räcker ungefär 22 månader', '===== UPPAT', 'Svar: veckor.', 'FINNSEJ', 'Gick inte: Aktien finns inte']) assert.ok(ut.includes(t), `${t}\n${ut}`)
+  assert.ok(!ut.includes('hemlig-nyckel'))
+  assert.equal(fs.readFileSync(path.join(mapp, 'aktier.json'), 'utf8'), fore)
 })
 
 await test('kortet, köpet och Discord får med panelens svar', async () => {
