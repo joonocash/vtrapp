@@ -1,5 +1,6 @@
 // Byggstenar för Aktier-flikens vyer. Paneler och rutor delas med WoW-fliken.
-import { AlertTriangle, ExternalLink, RefreshCw } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import { farg, procent } from './format.js';
 
 const BAS = 'inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-medium transition-colors disabled:opacity-50';
@@ -14,11 +15,61 @@ export function Knapp({ stil = 'vanlig', className = '', ...rest }) {
 }
 
 // liten = bara ikonen på mobil, där raden annars blir för trång
-export function AvanzaKnapp({ rad, stil = 'vanlig', liten = false, className = '' }) {
+// navigator.clipboard finns bara på https, och sajten körs på http hemma.
+function kopiera(text) {
+  const f = document.createElement('textarea');
+  f.value = text;
+  f.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
+  document.body.append(f);
+  f.select();
+  let ok = false;
+  try {
+    ok = document.execCommand('copy');
+  } catch {
+    // får inte kopiera: då får man skriva namnet själv
+  }
+  f.remove();
+  return ok;
+}
+
+// Finns ingen direktlänk öppnas Avanzas sök med bolagsnamnet kopierat. Med onSok kan
+// raden då visa fältet där man klistrar in rätt länk (SparaLank).
+export function AvanzaKnapp({ rad, stil = 'vanlig', liten = false, onSok, className = '' }) {
+  const Ikon = rad.harLank ? ExternalLink : Search;
   return (
-    <a href={rad.avanza} target="_blank" rel="noreferrer" className={`${BAS} ${STIL[stil]} ${className}`} aria-label={`Öppna ${rad.symbol} i Avanza`}>
-      <span className={liten ? 'hidden sm:inline' : undefined}>Avanza</span> <ExternalLink className="h-4 w-4" aria-hidden="true" />
+    <a
+      href={rad.avanza}
+      target="_blank"
+      rel="noreferrer"
+      onClick={rad.harLank ? undefined : () => { kopiera(rad.sokord); onSok?.(); }}
+      className={`${BAS} ${STIL[stil]} ${className}`}
+      aria-label={rad.harLank ? `Öppna ${rad.symbol} i Avanza` : `Sök efter ${rad.symbol} hos Avanza`}
+    >
+      <span className={liten ? 'hidden sm:inline' : undefined}>{rad.harLank ? 'Avanza' : 'Hitta i Avanza'}</span>
+      <Ikon className="h-4 w-4" aria-hidden="true" />
     </a>
+  );
+}
+
+export function SparaLank({ rad, sparaLank, stang }) {
+  const [lank, setLank] = useState('');
+  return (
+    <form
+      className="flex w-full flex-col gap-2 rounded-xl bg-ink p-4"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (lank.trim() && (await sparaLank(rad.symbol, lank))) stang();
+      }}
+    >
+      <label className="flex flex-col gap-2 text-[13px] text-gray-300">
+        <span><span className="font-medium text-white">{rad.sokord}</span> är kopierat. Klistra in det i Avanzas sök och öppna aktien. Klistra sen in aktiens adress här, så går knappen rakt dit nästa gång.</span>
+        <input inputMode="url" autoComplete="off" value={lank} onChange={(e) => setLank(e.target.value)} placeholder="https://www.avanza.se/aktier/…" className={FALT} />
+      </label>
+      <div className="flex gap-2">
+        <Knapp type="submit" stil="stark" disabled={!lank.trim()}>Spara länken</Knapp>
+        <Knapp stil="tyst" onClick={stang}>Inte nu</Knapp>
+      </div>
+    </form>
   );
 }
 

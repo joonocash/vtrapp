@@ -3,11 +3,12 @@ import { useEffect, useState } from 'react';
 import { Check, Eye, TriangleAlert } from 'lucide-react';
 import { useAktier } from './api.js';
 import { klocka, kurs, tal } from './format.js';
-import { AvanzaKnapp, Fel, Knapp, Procent } from './ui.jsx';
+import { AvanzaKnapp, Fel, Knapp, Procent, SparaLank } from './ui.jsx';
 import { Laddar, Panel, Sparkline, Stapel, Tom, Val } from '../wow/ui.jsx';
 
-function Kandidat({ rad, dagText, kop, folj }) {
+function Kandidat({ rad, dagText, kop, folj, sparaLank }) {
   const [upptagen, setUpptagen] = useState(false);
+  const [letar, setLetar] = useState(false);
   return (
     <li className="panel flex flex-col gap-4 p-5">
       <div className="flex items-start justify-between gap-3">
@@ -42,12 +43,13 @@ function Kandidat({ rad, dagText, kop, folj }) {
         </ul>
       )}
       <div className="mt-auto flex flex-wrap gap-2">
-        <AvanzaKnapp rad={rad} stil="stark" className="flex-1" />
+        <AvanzaKnapp rad={rad} stil="stark" onSok={() => setLetar(true)} className="flex-1" />
         <Knapp className="flex-1" disabled={upptagen} onClick={async () => { setUpptagen(true); await kop(rad.symbol); setUpptagen(false); }}>
           {rad.ager && <Check className="h-4 w-4 text-[#4ade80]" aria-hidden="true" />}{rad.ager ? 'Köpt, köp mer' : 'Jag köpte'}
         </Knapp>
         {!rad.foljer && !rad.ager && <Knapp stil="tyst" className="!px-3" aria-label={`Följ ${rad.symbol}`} onClick={() => folj(rad.symbol)}><Eye className="h-4 w-4" aria-hidden="true" /></Knapp>}
       </div>
+      {letar && !rad.harLank && <SparaLank rad={rad} sparaLank={sparaLank} stang={() => setLetar(false)} />}
     </li>
   );
 }
@@ -58,7 +60,7 @@ const VAL = [
   { id: 'ner', namn: 'Faller' },
 ];
 
-export default function Usa({ version, kop, folj }) {
+export default function Usa({ version, kop, folj, sparaLank }) {
   const { data, fel, ladda } = useAktier('forslag', (d) => (d?.pagar ? 8_000 : 300_000));
   const [val, setVal] = useState('upp');
   useEffect(() => { if (version) ladda(); }, [version, ladda]);
@@ -83,7 +85,7 @@ export default function Usa({ version, kop, folj }) {
           {!data.helaUsa && <p className="mt-2 text-sm text-[#fdba74]">Yahoos listor gick inte att nå, så just nu kollas bara cirka 60 stora bolag.</p>}
         </div>
         {data.kandidater.length ? (
-          <ul className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{data.kandidater.map((r) => <Kandidat key={r.symbol} rad={r} dagText={data.marknad?.handelsdag ? 'idag' : 'senast'} kop={kop} folj={folj} />)}</ul>
+          <ul className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{data.kandidater.map((r) => <Kandidat key={r.symbol} rad={r} dagText={data.marknad?.handelsdag ? 'idag' : 'senast'} kop={kop} folj={folj} sparaLank={sparaLank} />)}</ul>
         ) : (
           <Tom>Inget når 60 poäng just nu. Det händer när börsen är svag, och då är det ofta bäst att vänta.</Tom>
         )}

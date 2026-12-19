@@ -85,6 +85,15 @@ await test('bara Avanza-länkar sparas, utan spårning', () => {
   for (const l of ['javascript:alert(1)', 'https://avanza.se.ond.se/x', 'http://www.avanza.se/x', 'https://ond.se/?avanza.se', '']) assert.equal(A.rensaAvanzaLank(l), null, l)
 })
 
+await test('Avanza-länken: sparad först, sen känt nummer, sen sökning', () => {
+  assert.equal(A.avanzaFalt('ASTS').avanza, 'https://www.avanza.se/aktier/om-aktien.html/1211629')
+  assert.equal(A.avanzaFalt('ASTS', { ASTS: 'https://www.avanza.se/x' }).avanza, 'https://www.avanza.se/x')
+  assert.deepEqual(A.avanzaFalt('TENB', {}, 'Tenable Holdings, Inc.'), { avanza: 'https://www.avanza.se/sok.html', harLank: false, sokord: 'Tenable' })
+  assert.equal(A.avanzaFalt('QS', {}, 'QuantumScape Corporation').sokord, 'QuantumScape')
+  assert.equal(A.avanzaFalt('COST', {}, 'Costco Wholesale Corporation').sokord, 'Costco Wholesale')
+  assert.equal(A.avanzaFalt('XYZ').sokord, 'XYZ')
+})
+
 await test('facit jämför förslagen med index', () => {
   const logg = [{ datum: '2026-01-01', spy: 100, forslag: [{ symbol: 'A', kurs: 10 }, { symbol: 'B', kurs: 10 }], efter5: { spy: 101, kurser: { A: 11, B: 9.5 } } }, { datum: '2026-01-02', spy: 100, forslag: [{ symbol: 'A', kurs: 10 }] }]
   const f = A.facit(logg, 'efter5')
@@ -186,11 +195,12 @@ await test('följa flera på en gång, och en ägd aktie visas bara en gång', a
 
 await test('Avanza-länken följer med när den sparats', async () => {
   let [, o] = await api('GET', 'oversikt')
-  assert.ok(o.innehav[0].avanza.includes('query=QSX'))
+  assert.deepEqual([o.innehav[0].avanza, o.innehav[0].harLank, o.innehav[0].sokord], ['https://www.avanza.se/sok.html', false, 'Batteri Test'])
   assert.equal((await api('PUT', 'avanza/QSX', { lank: 'https://ond.se' }))[0], 400)
   await api('PUT', 'avanza/QSX', { lank: 'https://www.avanza.se/aktier/om-aktien.html/123/batteri?x=1' })
   ;[, o] = await api('GET', 'oversikt')
   assert.equal(o.innehav[0].avanza, 'https://www.avanza.se/aktier/om-aktien.html/123/batteri')
+  assert.equal(o.innehav[0].harLank, true)
 })
 
 await test('skannern visar rörelser och förslag', async () => {

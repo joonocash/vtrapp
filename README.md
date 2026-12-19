@@ -31,7 +31,8 @@ webbläsaren. Ligger assistenten någon annanstans: sätt `WOW_ENV_FILE`, eller 
 
 **Aktier-fliken** läser kurser från Yahoo Finance (inofficiellt API, samma som i n8n) och sparar
 det du säger att du köpt i `backend/data/aktier.json`, som inte ligger i git. Den pratar aldrig
-med Avanza: knapparna är vanliga länkar och köpen gör du själv.
+med Avanza: knapparna är vanliga länkar och köpen gör du själv. Avanza har ett eget nummer per aktie,
+så första gången öppnas deras sök och du klistrar in aktiens länk. Den sparas och används sen överallt.
 
 - *Jag köpte* sparar kursen just då, *Jag sålde* flyttar aktien till Facit. Båda går att ångra.
 - *USA just nu* poängsätter runt hundra aktier på trend, styrka, närhet till årshögsta och volym.
