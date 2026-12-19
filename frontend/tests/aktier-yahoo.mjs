@@ -4,6 +4,7 @@
 //   node frontend/tests/aktier-yahoo.mjs 4599
 //   AKTIER_YAHOO_URL=http://127.0.0.1:4599 AKTIER_DATA_DIR=/tmp/aktier npm run dev:backend
 // Vill du se AI-panelen också: lägg till GROQ_API_KEY=x GROQ_URL=http://127.0.0.1:4599/groq
+// och för Gemini och SEC: GEMINI_API_KEY=x GEMINI_URL=http://127.0.0.1:4599/gemini SEC_URL=http://127.0.0.1:4599
 import http from 'node:http'
 import { fileURLToPath } from 'node:url'
 
@@ -19,6 +20,7 @@ export const BOLAG = {
   NERAT: ['Nedåt Holdings', 90, -0.003, 0.015, -0.083, 1.8],
   SMA: ['Småaktie Ltd', 1.2, 0.002, 0.03, 0.03, 1],
   QSX: ['Batteri Test', 9, 0.0015, 0.035, -0.012, 0.8],
+  SOLX: ['Solcell på upphällningen', 4, -0.007, 0.03, -0.048, 1.1],
 }
 
 const slump = (fro) => () => {
@@ -66,7 +68,8 @@ export function chart(symbol, nu = Date.now() / 1000) {
         timestamp: tider,
         indicators: { quote: [{
           close, high: close.map((c) => c * 1.01), low: close.map((c) => c * 0.99),
-          volume: close.map((_, i) => (i === close.length - 1 ? Math.round(8e6 * volym) : Math.round(8e6 * (0.8 + r() * 0.4)))),
+          // SOLX: volymen har fördubblats de senaste två veckorna
+          volume: close.map((_, i) => (i === close.length - 1 ? Math.round(8e6 * volym) : Math.round(8e6 * (0.8 + r() * 0.4) * (symbol === 'SOLX' && i > close.length - 11 ? 2 : 1)))),
         }] },
       }],
       error: null,
@@ -88,6 +91,16 @@ export function bolag(symbol) {
   if (!BOLAG[symbol] || symbol === 'QSX') return null // QSX: inga siffror hos Yahoo
   const bra = symbol !== 'NERAT'
   const kurs = chart(symbol).chart.result[0].meta.regularMarketPrice
+  if (symbol === 'SOLX') {
+    // Ett litet bolag som nästan inte säljer något. Yahoo skickar marginalen 0 då.
+    return {
+      assetProfile: { sector: 'Technology', industry: 'Solar', longBusinessSummary: 'Gör tunna solceller.' },
+      financialData: { currentPrice: v(kurs), financialCurrency: 'USD', totalRevenue: v(337e3), revenueGrowth: v(5.143), profitMargins: v(0), operatingCashflow: v(-7.1e6), freeCashflow: v(-3.4e6), totalCash: v(12.991e6), totalDebt: v(965073) },
+      defaultKeyStatistics: { netIncomeToCommon: v(-7.9e6) },
+      summaryDetail: { marketCap: v(7e6), priceToSalesTrailing12Months: v(20.8) },
+      calendarEvents: { earnings: { earningsDate: [] } },
+    }
+  }
   return {
     assetProfile: { sector: 'Technology', industry: 'Software', longBusinessSummary: `${BOLAG[symbol][0]} säljer program till företag.` },
     financialData: { currentPrice: v(kurs), revenueGrowth: v(bra ? 0.184 : -0.12), earningsGrowth: v(0.25), profitMargins: v(bra ? 0.117 : -0.35), freeCashflow: v(2.4e8), totalCash: v(5.1e8), totalDebt: v(3.6e8), targetMeanPrice: v(kurs * 1.15), numberOfAnalystOpinions: v(19) },
@@ -114,6 +127,17 @@ export function groqSvar(kropp, lage = {}) {
   return { roll, svar: { ...svar, ...lage[roll] } }
 }
 
+// Låtsas-SEC: bara SOLX har en rapport, och den har varningen gömd bland standardtexten
+const SEC = {
+  '/files/company_tickers.json': { 0: { cik_str: 77, ticker: 'SOLX', title: 'SOLX' }, 1: { cik_str: 78, ticker: 'NERAT', title: 'NERAT' } },
+  '/submissions/CIK0000000077.json': { cik: '0000000077', filings: { recent: { form: ['4', '8-K', '10-Q', '10-Q'], filingDate: ['2026-12-18', '2026-12-18', '2026-11-06', '2026-08-06'], accessionNumber: ['0-1', '0-2', '0001193125-26-451929', '0-4'], primaryDocument: ['a.xml', 'b.htm', 'solx-10q.htm', 'd.htm'] } } },
+  '/submissions/CIK0000000078.json': { cik: '0000000078', filings: { recent: { form: ['10-K'], filingDate: ['2026-03-01'], accessionNumber: ['0000000078-26-000001'], primaryDocument: ['nerat-10k.htm'] } } },
+}
+const RAPPORT = {
+  '/Archives/edgar/data/77/000119312526451929/solx-10q.htm': '<html><ix:header>Substantial doubt about going concern, dolt.</ix:header><p>We evaluate whether conditions raise substantial doubt about our ability to continue as a going&nbsp;concern.</p><p>The Company has <b>recurring</b> losses. This raises substantial doubt as to the Company&#8217;s ability to continue as a <span>going concern</span>. More text.</p></html>',
+  '/Archives/edgar/data/78/000000007826000001/nerat-10k.htm': '<p>If we cannot borrow, this could raise substantial doubt about our ability to continue as a going concern.</p>',
+}
+
 const LISTOR = { day_gainers: ['RAKET', 'SMA', 'UPPAT'], day_losers: ['NERAT', 'QSX'] }
 
 export function startaYahoo(port = 0) {
@@ -128,6 +152,25 @@ export function startaYahoo(port = 0) {
     if (u.pathname.startsWith('/v10/finance/quoteSummary/')) {
       const b = bolag(decodeURIComponent(u.pathname.split('/').pop()))
       return b ? svara(200, { quoteSummary: { result: [b] } }) : svara(404, {})
+    }
+    if (SEC[u.pathname] || RAPPORT[u.pathname]) {
+      server.sec = [...(server.sec || []), [u.pathname, req.headers['user-agent']]]
+      if (server.secNere) return svara(403, {})
+      return SEC[u.pathname] ? svara(200, SEC[u.pathname]) : res.writeHead(200, { 'content-type': 'text/html' }).end(RAPPORT[u.pathname])
+    }
+    if (u.pathname === '/gemini') {
+      let t = ''
+      req.on('data', (d) => { t += d })
+      req.on('end', () => {
+        const kropp = JSON.parse(t)
+        const lage = server.gemini || {}
+        const { roll, svar } = groqSvar(kropp, lage.svar)
+        server.anrop?.push({ roll, modell: kropp.model, tjanst: 'Gemini', tank: kropp.reasoning_effort, underlag: kropp.messages[1].content })
+        const fel = lage.fel?.[kropp.model] // [status, text]
+        if (fel && !(fel[2] && !kropp.response_format)) return res.writeHead(fel[0], { 'content-type': 'application/json' }).end(fel[1])
+        return setTimeout(() => svara(200, { choices: [{ message: { content: `\`\`\`json\n${JSON.stringify(svar)}\n\`\`\`` } }] }), server.troghet || 0)
+      })
+      return undefined
     }
     if (u.pathname === '/groq') {
       let t = ''

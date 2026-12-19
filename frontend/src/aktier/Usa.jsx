@@ -31,7 +31,7 @@ function Kandidat({ rad, dagText, kop, folj, sparaLank }) {
       <dl className="flex flex-col gap-2 text-sm">
         <div><dt className="text-xs font-medium text-[#86efac]">För</dt><dd className="text-gray-200">{rad.varfor}</dd></div>
         <div>
-          <dt className="flex items-center gap-1 text-xs font-medium text-[#fca5a5]">Emot{rad.panel?.varning && <><TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" /> varning i nyheterna</>}</dt>
+          <dt className="flex items-center gap-1 text-xs font-medium text-[#fca5a5]">Emot{rad.panel?.varning && <><TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" /> varning i {rad.panel.varning}</>}</dt>
           <dd className="text-gray-200">{rad.emot}</dd>
         </div>
       </dl>

@@ -44,8 +44,13 @@ så första gången öppnas deras sök och du klistrar in aktiens länk. Den spa
   Bolagsagenten och Kursagenten ser varsitt underlag, Skeptikern letar skäl att låta bli och Chefen
   svarar för några veckor och för ett år eller mer. Sist kommer Vakten, vanlig kod som kan sänka
   svaret men aldrig höja det. Allt finns i `backend/src/aktier/panel.js`.
-- Panelen kräver `GROQ_API_KEY` i `backend/.env` (gratis hos Groq). Den granskar kvällens fem
-  förslag av sig själv, och *Facit* visar om dess ja är värda något.
+- Vakten säger alltid nej om aktien kostar under 1 dollar, om kassan räcker mindre än ett år eller
+  om bolaget själv skriver att det är osäkert om det kan leva vidare. Det sista letas upp i
+  bolagets senaste rapport hos SEC, USA:s finansinspektion (`backend/src/aktier/sec.js`).
+- Panelen kräver `GROQ_API_KEY` i `backend/.env` (gratis hos Groq). Finns också `GEMINI_API_KEY`
+  går Skeptikern och Chefen på Gemini, med Groq som reserv när dagens gratiskvot är slut
+  (`backend/src/aktier/ai.js`). Längst ner i svaret står vilken modell det blev.
+- Panelen granskar kvällens fem förslag av sig själv, och *Facit* visar om dess ja är värda något.
 
 Titta på fliken utan internet med låtsaskurser: se kommentaren överst i
 `frontend/tests/aktier-yahoo.mjs`.

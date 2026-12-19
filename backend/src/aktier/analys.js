@@ -84,6 +84,20 @@ export function andelAvDagen(chart, nuMs = Date.now()) {
   return klamp((nu - s.start) / (s.slut - s.start), 0.1, 1);
 }
 
+// Volymen de senaste tio handelsdagarna mot de tre månaderna innan, och hur stor del av
+// den som kom på dagar då kursen steg. Tar bara med hela dagar.
+export function volymlage(dagar) {
+  const d = dagar.map((x, i) => ({ v: x.v, upp: i > 0 && x.c > dagar[i - 1].c })).filter((x) => x.v > 0);
+  const nu = d.slice(-10);
+  const fore = d.slice(-73, -10);
+  if (nu.length < 10 || fore.length < 40) return { volymNu: null, volymUpp: null };
+  const summa = (a) => a.reduce((s, x) => s + x.v, 0);
+  return {
+    volymNu: summa(nu) / nu.length / (summa(fore) / fore.length),
+    volymUpp: (summa(nu.filter((x) => x.upp)) / summa(nu)) * 100,
+  };
+}
+
 export function nyckeltal(chart, nuMs = Date.now()) {
   // Historik = alla dagar före den dag kursen gäller
   const hist = chart.dagar.filter((x) => x.d < chart.kursDag);
@@ -109,6 +123,7 @@ export function nyckeltal(chart, nuMs = Date.now()) {
     volym,
     volymMedian,
     relVolym: volym && volymMedian ? volym / (volymMedian * andelAvDagen(chart, nuMs)) : null,
+    ...volymlage(andelAvDagen(chart, nuMs) === 1 ? [...hist, { c: kurs, v: volym }] : hist),
     vecka: procent(kurs, bak(5)),
     m3: procent(kurs, bak(63)),
     m6: procent(kurs, bak(126)),
@@ -148,11 +163,14 @@ export function bedom(n) {
   // Nära årshögsta, 20 p
   p += klamp(1 - (Math.abs(n.fran52 ?? -100) - 3) / 22, 0, 1) * 20;
   if (n.fran52 != null && n.fran52 > -5) skal.push(n.fran52 > -0.5 ? 'på nytt årshögsta' : `bara ${ett(n.fran52)} % från årshögsta`);
-  // Volym som bekräftar en uppgång, 15 p
+  // Volym som bekräftar en uppgång, 10 p idag och 5 p de senaste två veckorna
   if (n.idag > 0 && n.relVolym != null) {
-    p += klamp((n.relVolym - 1) / 1.5, 0, 1) * 15;
+    p += klamp((n.relVolym - 1) / 1.5, 0, 1) * 10;
     if (n.relVolym >= 1.5) skal.push(`${ett(n.relVolym)} gånger normal volym`);
   }
+  // Har volymen ökat på sistone? Det väger lite, och bara åt det håll kursen gått.
+  const okat = n.volymNu >= 1.25;
+  if (okat && n.volymUpp >= 60) { p += 5; skal.push('volymen har ökat på sistone, mest på dagar då kursen steg'); }
 
   // Överhettad = har redan rusat. Då är det ofta för sent.
   let het = false;
@@ -162,6 +180,7 @@ export function bedom(n) {
   if (over > 40) { p -= 10; het = true; emot.push(`ligger ${ett(over)} % över sitt 50-dagarssnitt`); }
   if (n.svang > 5) { p -= 8; emot.push(`svänger mycket, normalt ${ett(n.svang)} % om dagen`); }
   if (n.idag < -5) { p -= 8; emot.push(`föll ${ett(n.idag)} % idag`); }
+  if (okat && n.volymUpp <= 40) { p -= 5; emot.push('volymen har ökat på sistone, mest på dagar då kursen föll'); }
   if (!emot.length) {
     emot.push(n.fran52 > -5 ? 'ligger nära toppen, så fallet kan bli stort om börsen vänder' : `är ${ett(n.fran52 ?? 0)} % under årshögsta`);
   }

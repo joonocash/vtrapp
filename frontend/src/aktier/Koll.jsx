@@ -2,7 +2,7 @@
 // klara en i taget, och Chefen svarar för tre sätt att köpa: över dagen, några veckor,
 // och ett år eller mer.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Minus, RefreshCw, TriangleAlert, X } from 'lucide-react';
+import { ArrowLeft, Check, ExternalLink, Minus, RefreshCw, TriangleAlert, X } from 'lucide-react';
 import { anropa, useAktier } from './api.js';
 import { klocka, kurs, dag as datum, tal } from './format.js';
 import { AvanzaKnapp, Fel, Knapp, Procent, SparaLank } from './ui.jsx';
@@ -102,6 +102,43 @@ function IngenNyckel() {
   );
 }
 
+// Bolagets senaste rapport hos SEC: varningen om den finns, annars en rad om att den är läst
+function Rapport({ rapport: r }) {
+  if (!r) return null;
+  if (r.fel) return <p className="text-[13px] text-gray-400">Bolagets rapport hos SEC gick inte att läsa, så den är inte med i bedömningen.</p>;
+  const lank = (
+    <a href={r.lank} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-gray-200 underline decoration-gray-500 underline-offset-2 hover:text-white">
+      Läs rapporten <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+    </a>
+  );
+  const datum_ = datum(Date.parse(r.datum)).replace(/\.$/, ''); // "6 nov." mitt i en mening
+  if (!r.citat) return <p className="text-[13px] text-gray-400">Ingen varning om bolagets överlevnad i senaste rapporten till SEC, {datum_}. {lank}</p>;
+  return (
+    <div className="flex flex-col gap-2 rounded-xl bg-[#f87171]/10 p-4 text-sm ring-1 ring-inset ring-[#f87171]/40">
+      <p className="flex items-start gap-2 font-medium text-white">
+        <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#f87171]" aria-hidden="true" /> Bolaget skriver själv att det är osäkert om det kan leva vidare
+      </p>
+      <blockquote lang="en" className="break-words text-gray-200">”{r.citat}”</blockquote>
+      <p className="text-[13px] text-gray-400">Ur rapporten till USA:s finansinspektion SEC, {datum_}. {lank}</p>
+    </div>
+  );
+}
+
+// "openai/gpt-oss-120b" -> "gpt-oss-120b"
+const modellnamn = (av) => `${av.modell.split('/').pop()} (${av.tjanst})`;
+
+function VemSvarade({ r }) {
+  const skeptiker = r.rapporter.find((x) => x.id === 'skeptiker')?.av;
+  if (!r.av) return null;
+  const samma = !skeptiker || skeptiker.modell === r.av.modell;
+  const byte = r.av.byte || skeptiker?.byte;
+  return (
+    <p className="text-[13px] text-gray-400">
+      {samma ? `Skeptikern och Chefen kördes på ${modellnamn(r.av)}.` : `Skeptikern kördes på ${modellnamn(skeptiker)} och Chefen på ${modellnamn(r.av)}.`}{byte && ` ${byte}, så en reserv tog över.`}
+    </p>
+  );
+}
+
 const PLANER = [{ id: 'veckor', namn: 'Några veckor' }, { id: 'lang', namn: 'Ett år eller mer' }];
 
 function Kop({ aktie, bast, kop, sparaLank }) {
@@ -178,6 +215,11 @@ export default function Koll({ symbol, version, kop, sparaLank }) {
             {kurs(aktie.tal.kurs, aktie.valuta)} <Procent x={aktie.tal.idag} className="text-base" /> <span className="font-sans text-sm font-normal text-gray-400">{data.marknad?.handelsdag ? 'idag' : 'senast'}</span>
           </p>
         </div>
+        {aktie.tal.volymNu != null && (
+          <p className="mt-2 text-[13px] text-gray-400">
+            Volym senaste två veckorna: {tal(aktie.tal.volymNu, 1)}× mot månaderna innan, {tal(aktie.tal.volymUpp, 0)}{'\u00a0'}% på dagar då kursen steg
+          </p>
+        )}
       </div>
 
       {!data.ai && <IngenNyckel />}
@@ -204,6 +246,7 @@ export default function Koll({ symbol, version, kop, sparaLank }) {
             <Omdome titel="Ett år eller mer" svar={r.lang} stark={r.bast === 'lang' || r.bast === 'bada'} />
           </div>
           <Okanda siffror={r.okanda} />
+          <Rapport rapport={r.rapport} />
           <p className="text-sm text-gray-300">
             {r.andrar && <><span className="font-medium text-white">Skulle ändra svaret:</span> {r.andrar} </>}
             {r.dagarTillRapport != null && <><span className="font-medium text-white">Nästa rapport:</span> om ungefär {r.dagarTillRapport} dagar.</>}
@@ -221,6 +264,7 @@ export default function Koll({ symbol, version, kop, sparaLank }) {
           <ul className="flex flex-col" aria-live="polite">
             {AGENTER.filter((a) => kor || a.id !== 'chef').map((a) => <Agent key={a.id} agent={a} rapport={rapporter[a.id]} jobbar={jobbar(a.id)} />)}
           </ul>
+          {!kor && r && <VemSvarade r={r} />}
           {!kor && r?.nyheter?.length > 0 && (
             <details className="text-sm">
               <summary className="min-h-[32px] cursor-pointer text-gray-300 hover:text-white">Rubrikerna som Nyhetsagenten läste</summary>
