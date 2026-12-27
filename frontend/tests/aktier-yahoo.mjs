@@ -6,6 +6,7 @@
 // Vill du se AI-panelen också: lägg till GROQ_API_KEY=x GROQ_URL=http://127.0.0.1:4599/groq
 // och för Gemini och SEC: GEMINI_API_KEY=x GEMINI_URL=http://127.0.0.1:4599/gemini
 // SEC_KONTAKT=jag@example.com SEC_URL=http://127.0.0.1:4599
+// Veckans aktier: AKTIER_NASDAQ_URL=http://127.0.0.1:4599
 import http from 'node:http'
 import { fileURLToPath } from 'node:url'
 
@@ -68,7 +69,8 @@ export function chart(symbol, nu = Date.now() / 1000) {
         },
         timestamp: tider,
         indicators: { quote: [{
-          close, high: close.map((c) => c * 1.01), low: close.map((c) => c * 0.99),
+          // Öppnar en halv procent över gårdagens stängning
+          close, open: close.map((c, i) => Math.round((i ? close[i - 1] : c) * 100.5) / 100), high: close.map((c) => c * 1.01), low: close.map((c) => c * 0.99),
           // SOLX: volymen har fördubblats de senaste två veckorna
           volume: close.map((_, i) => (i === close.length - 1 ? Math.round(8e6 * volym) : Math.round(8e6 * (0.8 + r() * 0.4) * (symbol === 'SOLX' && i > close.length - 11 ? 2 : 1)))),
         }] },
@@ -113,7 +115,7 @@ export function bolag(symbol) {
 
 // Låtsas-AI: svarar som respektive roll. server.groq styr vad som går fel.
 export function groqSvar(kropp, lage = {}) {
-  const roll = ['Nyhetsagenten', 'Bolagsagenten', 'Kursagenten', 'Skeptikern', 'Chefen'].find((r) => kropp.messages[0].content.includes(`Du är ${r}`))
+  const roll = ['Nyhetsagenten', 'Bolagsagenten', 'Kursagenten', 'Skeptikern', 'Chefen', 'Veckochefen', 'Efteranalysen'].find((r) => kropp.messages[0].content.includes(`Du är ${r}`))
   const svar = {
     Nyhetsagenten: { betyg: 1, text: 'Bolaget har höjt sin prognos för helåret, och det är en bra signal.', varning: false },
     Bolagsagenten: { betyg: 1, text: 'Försäljningen växer 18,4 % och bolaget går med vinst. Priset är lite högt, men skulderna är små.' },
@@ -124,6 +126,17 @@ export function groqSvar(kropp, lage = {}) {
       lang: { omdome: 'tveksamt', text: 'Bolaget växer och tjänar pengar, men priset är redan högt. Vänta hellre på ett lägre pris.' },
       andrar: 'Om nästa rapport visar att försäljningen växer långsammare.',
     },
+    // FINNSEJ och dubbletten ska sållas bort av koden
+    Veckochefen: {
+      val: [
+        { symbol: 'UPPAT', varfor: 'Trenden är stark och volymen ökar.', risk: 'Den ligger nära årshögsta.' },
+        { symbol: 'FINNSEJ', varfor: 'Påhittad.', risk: '' },
+        { symbol: 'uppat', varfor: 'Dubblett.', risk: '' },
+      ],
+      valdes_inte: [{ symbol: 'LUGN', varfor: 'Rapporten är en för stor risk.' }],
+      text: 'En vecka med få tydliga lägen.',
+    },
+    Efteranalysen: { text: 'AI:n slog index den här veckan, mest tack vare en aktie.', bedomning: [], nya: ['Aktier med stark trend höll bättre än de som fallit.'] },
   }[roll]
   return { roll, svar: { ...svar, ...lage[roll] } }
 }
@@ -205,6 +218,17 @@ export function startaYahoo(port = 0) {
         return setTimeout(() => svara(200, { choices: [{ message: { content: lage.trasig?.includes(roll) ? '{"text": "avhugg' : JSON.stringify(svar) } }] }), server.troghet || 0)
       })
       return undefined
+    }
+    // Låtsas-Nasdaq: LUGN och ett bolag som Yahoo inte känner till har rapport varje dag
+    if (u.pathname === '/api/calendar/earnings') {
+      server.nasdaq = [...(server.nasdaq || []), [u.searchParams.get('date'), req.headers['user-agent']]]
+      if (server.nasdaqNere) return svara(403, {})
+      return svara(200, { data: { rows: [
+        { symbol: 'LUGN', name: 'Lugn Tillväxt Corp', marketCap: '$4,000,000,000', time: 'time-after-hours' },
+        { symbol: 'OKAND', name: 'Okänd', marketCap: '$9,100,000,000', time: 'time-pre-market' },
+        { symbol: 'LITEN', name: 'Liten', marketCap: '$90,000,000', time: 'time-not-supplied' },
+        { symbol: 'BRK/B', name: 'Berkshire', marketCap: 'N/A', time: 'time-not-supplied' },
+      ] }, status: { rCode: 200 } })
     }
     if (u.pathname === '/v1/finance/search') {
       const s = u.searchParams.get('q')

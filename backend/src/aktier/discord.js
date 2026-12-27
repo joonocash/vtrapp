@@ -21,6 +21,9 @@ export function kortNamn(namn, symbol) {
   return !n || n.toUpperCase() === symbol ? '' : ` ${n.length > 28 ? `${n.slice(0, 27).trim()}…` : n}`;
 }
 
+// AI-text bygger på nyheter från nätet. Den får aldrig kunna pinga hela servern.
+export const utanPing = (t) => String(t ?? '').replace(/@(everyone|here)/gi, '@\u200b$1').replace(/<@/g, '<\u200b@');
+
 // <…> runt länkarna gör att Discord inte visar stora förhandsvisningar
 const aktie = (r) => `**[${r.symbol}](<${r.avanza}>)**${kortNamn(r.namn, r.symbol)}`;
 const pris = (r) => `${kurs(r.tal.kurs, r.valuta)} (${pct(r.tal.idag)})`;
@@ -68,12 +71,16 @@ export function byggDiscord({ dag, innehav, foljer, kandidater }) {
   if (kandidater.length) {
     block.push('**🧗 Starka just nu**');
     for (const r of kandidater) {
-      block.push(`${rorelse(r.tal.idag)} ${aktie(r)} · ${pris(r)} · ${r.poang} poäng${r.bast ? ` · ${PASSAR[r.bast]}` : ''}${r.varning ? ' ⚠️' : ''}\n-# För: ${r.varfor}\n-# Emot: ${r.emot}`);
+      block.push(`${rorelse(r.tal.idag)} ${aktie(r)} · ${pris(r)} · ${r.poang} poäng${r.bast ? ` · ${PASSAR[r.bast]}` : ''}${r.varning ? ' ⚠️' : ''}\n-# För: ${utanPing(r.varfor)}\n-# Emot: ${utanPing(r.emot)}`);
     }
     block.push(`-# ${kandidater.some((r) => r.bast) ? 'Regler, historik och AI' : 'Regler och historik'}, ingen garanti att de stiger.`);
   }
 
-  // Dela upp så att varje meddelande får plats, aldrig mitt i en aktie.
+  return delaUpp(block);
+}
+
+// Dela upp så att varje meddelande får plats, aldrig mitt i en aktie.
+export function delaUpp(block) {
   const delar = [''];
   for (const b of block) {
     const sist = delar[delar.length - 1];

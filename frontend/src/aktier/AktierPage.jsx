@@ -2,6 +2,7 @@
 //   #/aktier          det du äger och följer
 //   #/aktier/usa      vad som rör sig i USA och vilka som ser starka ut
 //   #/aktier/koll/…   AI-panelen granskar en aktie innan man köper
+//   #/aktier/veckan   veckans aktier: AI:n låtsasköper på måndagen och säljer veckan efter
 //   #/aktier/facit    sålda aktier och hur förslagen gått mot S&P 500
 import { useCallback, useEffect, useState } from 'react';
 import { X } from 'lucide-react';
@@ -13,11 +14,14 @@ import Mina from './Mina.jsx';
 import Usa from './Usa.jsx';
 import Facit from './Facit.jsx';
 import Koll from './Koll.jsx';
+import Veckan from './Veckan.jsx';
 
+// kort = namnet på smala skärmar, där fyra flikar annars inte får plats
 const DELAR = [
-  { id: '', namn: 'Mina aktier' },
-  { id: 'usa', namn: 'USA just nu' },
-  { id: 'facit', namn: 'Facit' },
+  { id: '', namn: 'Mina aktier', kort: 'Mina' },
+  { id: 'usa', namn: 'USA just nu', kort: 'USA' },
+  { id: 'veckan', namn: 'Veckan', kort: 'Veckan' },
+  { id: 'facit', namn: 'Facit', kort: 'Facit' },
 ];
 
 function Borslage({ marknad }) {
@@ -121,7 +125,8 @@ export default function AktierPage({ sub = '' }) {
                     d.id === aktiv ? 'bg-accent-soft text-white' : 'text-gray-300 hover:bg-white/[0.04] hover:text-white'
                   }`}
                 >
-                  {d.namn}
+                  <span className="sm:hidden">{d.kort}</span>
+                  <span className="hidden sm:inline">{d.namn}</span>
                 </a>
               </li>
             ))}
@@ -138,6 +143,7 @@ export default function AktierPage({ sub = '' }) {
       ))}
       {koll && <Koll key={koll} symbol={koll} version={version} {...atgarder} />}
       {aktiv === 'usa' && !koll && <Usa version={version} {...atgarder} />}
+      {aktiv === 'veckan' && <Veckan version={version} kop={kop} sparaLank={atgarder.sparaLank} />}
       {aktiv === 'facit' && <Facit version={version} />}
       <Besked besked={besked} stang={stang} />
     </div>

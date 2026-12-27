@@ -44,7 +44,8 @@ export function lasChart(json) {
   const dagar = [];
   (r.timestamp || []).forEach((t, i) => {
     if (q.close?.[i] == null) return; // luckor i Yahoos data
-    const rad = { d: borsdag(t, zon), h: q.high?.[i] ?? q.close[i], l: q.low?.[i] ?? q.close[i], c: q.close[i], v: q.volume?.[i] ?? 0 };
+    // o = öppningskursen, som veckans låtsasköp görs på
+    const rad = { d: borsdag(t, zon), o: q.open?.[i] ?? null, h: q.high?.[i] ?? q.close[i], l: q.low?.[i] ?? q.close[i], c: q.close[i], v: q.volume?.[i] ?? 0 };
     // Under dagen kan Yahoo skicka dagens stapel två gånger: behåll den sista
     if (dagar.length && dagar[dagar.length - 1].d === rad.d) dagar[dagar.length - 1] = rad;
     else dagar.push(rad);

@@ -8,6 +8,7 @@ import cassieRoutes from './routes/cassie.js';
 import krossenRoutes from './routes/krossen.js';
 import wowRoutes from './routes/wow.js';
 import aktierRoutes, { startaFacit } from './routes/aktier.js';
+import { startaVeckan } from './aktier/veckan.js';
 import errorHandler from './middleware/errorHandler.js';
 
 dotenv.config();
@@ -44,4 +45,5 @@ app.listen(PORT, () => {
   console.log(`🚀 Backend server running on http://localhost:${PORT}`);
   console.log(`📡 Accepting requests from: ${FRONTEND_URL}`);
   startaFacit();
+  startaVeckan();
 });
