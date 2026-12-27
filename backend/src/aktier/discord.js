@@ -55,7 +55,7 @@ function plan(r) {
 const MANADER = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
 const datum = (d) => `${Number(d.slice(8))} ${MANADER[Number(d.slice(5, 7)) - 1]}`;
 
-export function byggDiscord({ dag, innehav, foljer, kandidater }) {
+export function byggDiscord({ dag, innehav, foljer, kandidater, slut = [] }) {
   const utan = (r) => `⚠️ ${aktie(r)} – ingen data från Yahoo`;
   const block = [`## 📊 Börsöversikt ${datum(dag)}`, '**💼 Mina aktier**'];
   if (!innehav.length) block.push('Inga köp registrerade.');
@@ -76,7 +76,7 @@ export function byggDiscord({ dag, innehav, foljer, kandidater }) {
     block.push(`-# ${kandidater.some((r) => r.bast) ? 'Regler, historik och AI' : 'Regler och historik'}, ingen garanti att de stiger.`);
   }
 
-  return delaUpp(block);
+  return delaUpp([...block, ...slut]);
 }
 
 // Dela upp så att varje meddelande får plats, aldrig mitt i en aktie.

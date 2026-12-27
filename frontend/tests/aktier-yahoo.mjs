@@ -23,6 +23,10 @@ export const BOLAG = {
   SMA: ['Småaktie Ltd', 1.2, 0.002, 0.03, 0.03, 1],
   QSX: ['Batteri Test', 9, 0.0015, 0.035, -0.012, 0.8],
   SOLX: ['Solcell på upphällningen', 4, -0.007, 0.03, -0.048, 1.1],
+  // Veckans aktier: oro på börsen och två sektorfonder, en stark och en svag
+  '^VIX': ['VIX', 15, 0, 0.02, 0.01, 1],
+  XLK: ['Technology Select Sector SPDR', 200, 0.004, 0.004, 0.003, 1],
+  XLE: ['Energy Select Sector SPDR', 90, -0.002, 0.004, -0.004, 1],
 }
 
 const slump = (fro) => () => {
@@ -62,7 +66,7 @@ export function chart(symbol, nu = Date.now() / 1000) {
     chart: {
       result: [{
         meta: {
-          symbol, currency: symbol === 'SEK=X' ? 'SEK' : 'USD', shortName: namn, instrumentType: symbol === 'SPY' ? 'ETF' : 'EQUITY',
+          symbol, currency: symbol === 'SEK=X' ? 'SEK' : 'USD', shortName: namn, instrumentType: ['SPY', 'XLK', 'XLE'].includes(symbol) ? 'ETF' : symbol === '^VIX' ? 'INDEX' : 'EQUITY',
           exchangeTimezoneName: 'America/New_York', regularMarketPrice: kurs, regularMarketTime: Math.round(stangd ? sista + 6.5 * 3600 : nu),
           regularMarketDayHigh: kurs * 1.02, regularMarketDayLow: kurs * 0.97, regularMarketVolume: Math.round(8e6 * volym),
           currentTradingPeriod: { regular: { start: sista, end: sista + 6.5 * 3600 } },
@@ -104,8 +108,12 @@ export function bolag(symbol) {
       calendarEvents: { earnings: { earningsDate: [] } },
     }
   }
+  // LUGN: en sektor utan fond i låtsas-Yahoo. NERAT: energi, som går svagt.
+  const sector = symbol === 'LUGN' ? 'Healthcare' : symbol === 'NERAT' ? 'Energy' : 'Technology'
   return {
-    assetProfile: { sector: 'Technology', industry: 'Software', longBusinessSummary: `${BOLAG[symbol][0]} säljer program till företag.` },
+    // UPPAT har redan stigit 6,2 % i förhandeln
+    ...(symbol === 'UPPAT' && { price: { preMarketPrice: v(kurs * 1.062), regularMarketPrice: v(kurs), preMarketTime: v(Math.round(Date.now() / 1000) - 600) } }),
+    assetProfile: { sector, industry: 'Software', longBusinessSummary: `${BOLAG[symbol][0]} säljer program till företag.` },
     financialData: { currentPrice: v(kurs), revenueGrowth: v(bra ? 0.184 : -0.12), earningsGrowth: v(0.25), profitMargins: v(bra ? 0.117 : -0.35), freeCashflow: v(2.4e8), totalCash: v(5.1e8), totalDebt: v(3.6e8), targetMeanPrice: v(kurs * 1.15), numberOfAnalystOpinions: v(19) },
     defaultKeyStatistics: { forwardPE: v(27.3), shortPercentOfFloat: v(0.041) },
     summaryDetail: { marketCap: v(symbol === 'SMA' ? 5e7 : 4e9), priceToSalesTrailing12Months: v(6.8) },

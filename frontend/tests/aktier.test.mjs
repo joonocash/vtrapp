@@ -532,10 +532,122 @@ await test('veckan: Discord säger vad som säljs, behålls och köps', () => {
   V.forsokStanga(v1, [v1, v2], nu)
   v2.ai.val.push({ symbol: 'NERAT', varfor: 'Har fallit för mycket.', risk: 'Kan falla mer. @everyone <@123>' })
   v2.kandidater.push({ symbol: 'NERAT', namn: 'Nedåt Holdings', kurs: 12.5, signaler: ['studs', 'rapport'], rapport: { datum: '2026-12-17', tid: 'efter' } })
-  const t = V.veckanDiscord({ vecka: v2, forra: v1, forraHittills: { ai: 1.25, regler: -2, index: 0.4 }, summa: V.totalt([v1, v2]), lank: (k) => `https://www.avanza.se/sok.html#${k.symbol}` }).join('\n')
-  for (const x of ['## 📅 Veckans aktier · vecka 51', 'måndag 21 dec', '**🔴 Sälj vid öppning** (förra veckans val)\n**[LUGN](<https://www.avanza.se/sok.html#LUGN>)** Lugn Tillväxt', '**🟡 Behåll**\n**[UPPAT]', '**[NERAT](<', '$12,50 · har fallit och kan studsa, rapport torsdag efter stängning', '-# Varför: Har fallit för mycket.', '-# Risk: Kan falla mer. @\u200beveryone <\u200b@123>', 'AI +1,3 % · reglerna −2,0 % · S&P 500 +0,4 %', '(1 vecka)', 'råd att förlora']) assert.ok(t.includes(x), `${x}\n${t}`)
+  v2.borslage = { lage: 'gul', max: 3, skal: ['S&P 500 ligger under sitt 50-dagarssnitt'] }
+  const t = V.veckanDiscord({ vecka: v2, forra: v1, forraHittills: { ai: 1.25, regler: -2, index: 0.4 }, summa: V.totalt([v1, v2]), forhandel: { NERAT: { procent: 4.5 } }, lank: (k) => `https://www.avanza.se/sok.html#${k.symbol}` }).join('\n')
+  for (const x of ['## 📅 Veckans aktier · vecka 51', 'måndag 21 dec', '**🔴 Sälj vid öppning** (förra veckans val)\n**[LUGN](<https://www.avanza.se/sok.html#LUGN>)** Lugn Tillväxt', '**🟡 Behåll**\n**[UPPAT]', '**[NERAT](<', '$12,50 · har fallit och kan studsa, rapport torsdag efter stängning', '-# Varför: Har fallit för mycket.', '-# Risk: Kan falla mer. @\u200beveryone <\u200b@123>', 'AI +1,3 % · reglerna −2,0 % · S&P 500 +0,4 %', '(1 vecka)', 'AI med stop', 'För tidigt att säga', '🟡 Börsläget är gult: S&P 500 ligger under sitt 50-dagarssnitt. Högst 3 köp.', '-# Har redan gått +4,5 % i förhandeln', 'råd att förlora']) assert.ok(t.includes(x), `${x}\n${t}`)
   const tom = V.veckanDiscord({ vecka: { ...v2, ai: { val: [], reserv: true } }, forra: null, summa: { veckor: 0 }, lank: () => 'x' }).join('\n')
   assert.ok(tom.includes('valde inga aktier') && tom.includes('reglerna valde') && !tom.includes('Sälj') && !tom.includes('Sedan start'))
+})
+
+await test('veckan: börsläget sätter taket, grönt fem, gult tre och rött ett', () => {
+  const nu = tid('2026-12-20T15:00:00Z')
+  const upp = Array.from({ length: 260 }, (_, i) => 500 + i)
+  const vol = upp.map(() => 1e6)
+  let l = V.borslage(egen(upp, vol), { kurs: 14.2 }, nu)
+  assert.deepEqual([l.lage, l.max], ['gron', 5])
+  assert.match(l.skal[0], /över sina snitt och VIX är lugn \(14,2\)/)
+  // Har tappat senaste månaden men ligger kvar över 200-dagarssnittet
+  const dipp = upp.map((x, i) => (i >= 235 ? 734 - (i - 234) * 2 : x))
+  l = V.borslage(egen(dipp, vol), null, nu)
+  assert.deepEqual([l.lage, l.max, l.skal], ['gul', 3, ['S&P 500 ligger under sitt 50-dagarssnitt']])
+  const ner = upp.map((_, i) => 760 - i)
+  assert.equal(V.borslage(egen(ner, vol), null, nu).lage, 'rod')
+  assert.equal(V.borslage(egen(upp, vol), { kurs: 27 }, nu).lage, 'gul')
+  l = V.borslage(egen(upp, vol), { kurs: 41 }, nu)
+  assert.deepEqual([l.lage, l.max], ['rod', 1])
+  assert.equal(V.borslage(null, null, nu), null)
+})
+
+await test('veckan: branschen jämförs med S&P 500 senaste månaden', () => {
+  const nu = tid('2026-12-20T15:00:00Z')
+  const vol = Array(260).fill(1e6)
+  const spy = egen(Array.from({ length: 260 }, (_, i) => 500 + i * 0.5), vol)
+  const charts = new Map([
+    ['XLK', egen(Array.from({ length: 260 }, (_, i) => 100 + i * 0.5), vol)], // ungefär +6 % senaste månaden
+    ['XLE', egen(Array.from({ length: 260 }, (_, i) => 200 - i * 0.2), vol)],
+  ])
+  const k = V.branschFor('Technology', charts, spy, nu)
+  assert.deepEqual([k.namn, k.fond, k.lage], ['Teknik', 'XLK', 'stark'])
+  assert.ok(k.mot >= 2)
+  assert.equal(V.branschFor('Energy', charts, spy, nu).lage, 'svag')
+  assert.equal(V.branschFor('Healthcare', charts, spy, nu), null) // ingen kurs för fonden
+  assert.equal(V.branschFor(null, charts, spy, nu), null)
+})
+
+await test('veckan: stop-loss på dagens lägsta, och på öppningen om den öppnar under', () => {
+  const kop = { d: '2026-12-07', kurs: 100 }
+  const c = (dagar) => ({ dagar })
+  const dag = (d, o, l) => ({ d, o, h: o + 2, l, c: o, v: 1 })
+  assert.equal(V.stoppUtfall(c([dag('2026-12-07', 100, 93), dag('2026-12-08', 95, 92.5)]), kop), null)
+  assert.deepEqual(V.stoppUtfall(c([dag('2026-12-07', 100, 93), dag('2026-12-08', 95, 91)]), kop), { d: '2026-12-08', kurs: 92 })
+  assert.deepEqual(V.stoppUtfall(c([dag('2026-12-07', 100, 91.9)]), kop), { d: '2026-12-07', kurs: 92 })
+  // Rapport på natten: öppnar 20 % ner och säljs då på öppningen, inte på stop-nivån
+  assert.deepEqual(V.stoppUtfall(c([dag('2026-12-07', 100, 97), dag('2026-12-08', 80, 78)]), kop), { d: '2026-12-08', kurs: 80 })
+  // Säljdagen räknas inte, då säljs den ändå på öppningen
+  assert.equal(V.stoppUtfall(c([dag('2026-12-07', 100, 97), dag('2026-12-14', 80, 78)]), kop, '2026-12-14'), null)
+  assert.equal(V.stoppUtfall(c([dag('2026-12-04', 100, 50)]), kop), null) // före köpet
+  assert.equal(V.stoppUtfall(null, kop), null)
+})
+
+await test('veckan: portföljen med stop säljer på stop-nivån och betalar alltid säljavgiften', () => {
+  const nu = tid('2026-12-18T21:10:00Z')
+  const charts = new Map(['SPY', 'UPPAT', 'LUGN', 'NERAT'].map((s) => [s, A.lasChart(chart(s, nu / 1000))]))
+  const [v1, v2] = tvaVeckor()
+  V.fyllPriser(v1, charts, nu)
+  V.fyllPriser(v2, charts, nu)
+  assert.ok(v1.kandidater.every((k) => 'stopp' in k)) // kollat när säljet fylldes i
+  const uppat = v1.kandidater[0]
+  uppat.stopp = { d: '2026-12-09', kurs: uppat.kop.kurs * 0.92 }
+  const r = V.veckansResultat(v1, null, v2)
+  const s = r.aiStopp.rader.find((x) => x.symbol === 'UPPAT')
+  assert.ok(Math.abs(s.brutto + 8) < 1e-9)
+  assert.deepEqual([s.avgift, s.stoppad], [1, '2026-12-09']) // behålls inte till veckan efter, för den såldes
+  assert.equal(r.ai.rader.find((x) => x.symbol === 'UPPAT').avgift, 0.5)
+  // Veckan efter måste den köpas igen
+  v2.index.salj = { d: '2026-12-21', kurs: 1 }
+  v2.kandidater[0].salj = { d: '2026-12-21', kurs: v2.kandidater[0].kop.kurs }
+  assert.equal(V.veckansResultat(v2, v1, null).aiStopp.rader[0].avgift, 1)
+  assert.equal(V.veckansResultat(v2, v1, null).ai.rader[0].avgift, 0.5)
+  // Gamla veckor utan stop-test räknas som utan stop
+  v1.stangd = 1
+  v1.resultat = { ai: { netto: 2 }, regler: { netto: 1 }, index: 0.5 }
+  const t = V.totalt([v1])
+  assert.equal(t.aiStopp, t.ai)
+})
+
+await test('veckan: slump-mätaren säger när skillnaden kan vara slump', () => {
+  assert.match(V.slumpMatare([1, 2, 3], [0, 0, 0]).text, /För tidigt/)
+  assert.match(V.slumpMatare([1, 1, 1, 1], [0, 0, 0, 0]).text, /mer än slump: bättre/)
+  assert.match(V.slumpMatare([3, -2, 2, -3, 1], [0, 0, 0, 0, 0]).text, /slump än så länge/)
+  const m = V.slumpMatare([2, 1, 3, 0.5, 2.5, -1], [0, 0, 0, 0, 0, 0])
+  assert.ok(m.t > 2 && /mer än slump: bättre/.test(m.text), JSON.stringify(m))
+  assert.match(V.slumpMatare([-1, -0.5, 0.2, -1.5, -0.8], [0, 0, 0, 0, 0]).text, /sämre/)
+  assert.match(V.slumpMatare([0.4, -0.1, 0.6, 0.2, -0.2], [0, 0, 0, 0, 0]).text, /lutar åt bättre/)
+})
+
+await test('veckan: Veckochefen får börsläget, branschen och förhandeln', () => {
+  const k = { symbol: 'UPPAT', namn: 'Stadig', kurs: 40, signaler: ['trend', 'bransch'], rorelse5: 1, chock: 1, bransch: { namn: 'Teknik', mot: 5.43, lage: 'stark' }, forhandel: { procent: 6.21 }, panel: { veckor: 'rimligt', text: 'Ok.', emot: '', sparrar: [] } }
+  const lage = { lage: 'gul', max: 3, skal: ['S&P 500 ligger under sitt 50-dagarssnitt'] }
+  const u = V.chefUnderlag({ id: '2026-12-28', kopDag: '2026-12-28', granskade: [k], agda: [], lardomar: [], statistik: V.signalStatistik([]), lage, max: 3 })
+  for (const t of ['Börsläget är gult: S&P 500 ligger under sitt 50-dagarssnitt. Välj högst 3 aktier.', 'stark trend, stark bransch (teknik)', 'Branschen (teknik): +5,4 % mot S&P 500', 'Har redan gått +6,2 % i förhandeln']) assert.ok(u.includes(t), `${t}\n${u}`)
+  assert.equal(V.forhandelText({ procent: -5 }), 'Har fallit -5,0 % i förhandeln. Kolla nyheterna innan köp.')
+  assert.equal(V.forhandelText({ procent: 0.4 }), 'I förhandeln: +0,4 %.')
+  assert.equal(V.forhandelText(null), '')
+})
+
+await test('veckan: kvällens Discord säger till när en av veckans aktier gått under stop', () => {
+  const nu = tid('2026-12-18T21:10:00Z')
+  const charts = new Map(['SPY', 'UPPAT', 'LUGN', 'NERAT'].map((s) => [s, A.lasChart(chart(s, nu / 1000))]))
+  const [v1, v2] = tvaVeckor()
+  V.fyllPriser(v2, charts, nu)
+  assert.match(V.veckansKvall(v2, charts)[0], /^\*\*📅 Veckans aktier, vecka 51\*\* · AI [+−]\d/)
+  v2.kandidater[0].kop.kurs *= 1.2 // köpt dyrt: under stop-nivån direkt
+  const t = V.veckansKvall(v2, charts)
+  assert.match(t[1], /^⛔ \*\*UPPAT\*\* gick under stop-nivån \(−8 % från köpet\) måndag 14 dec\. Portföljen med stop säljer den på \$\d/)
+  assert.equal(t.length, 2)
+  assert.deepEqual(V.veckansKvall(v1, charts), []) // inte köpt
+  v2.stangd = 1
+  assert.deepEqual(V.veckansKvall(v2, charts), [])
 })
 
 // ---------- hela API:t ----------
@@ -937,6 +1049,16 @@ await test('veckans val: skannern letar, panelen granskar och Veckochefen välje
   assert.equal(chef.length, 1)
   assert.ok(chef[0].underlag.includes('UPPAT (Stadig Uppåt Inc)') && chef[0].underlag.includes('Panelen sänkte för att: Rapporten kommer inom en vecka'))
   assert.equal(paDisk().veckor.length, 1)
+  // Börsläget, branschen och förhandeln
+  assert.deepEqual([a.borslage.lage, a.borslage.max], ['gron', 5])
+  assert.ok(a.borslage.vix > 5 && a.borslage.vix < 25, a.borslage.vix)
+  const uppat = a.kandidater.find((k) => k.symbol === 'UPPAT')
+  assert.equal(uppat.bransch.fond, 'XLK')
+  assert.ok(uppat.signaler.some((s) => s.id === 'bransch' && s.namn === 'Stark bransch: teknik'), JSON.stringify(uppat.signaler))
+  assert.equal(lugn.bransch, undefined) // ingen fond för hälsa i låtsas-Yahoo
+  assert.ok(Math.abs(uppat.forhandel.procent - 6.2) < 0.01)
+  assert.ok(chef[0].underlag.includes('Börsläget är grönt') && chef[0].underlag.includes('Välj högst 5 aktier') && chef[0].underlag.includes('Har redan gått +6,2 % i förhandeln'), chef[0].underlag)
+  assert.ok(!a.kandidater.some((k) => ['XLK', 'XLE', '^VIX', 'SPY'].includes(k.symbol)))
   // Utan igen görs inget nytt val
   const [k2, j2] = await api('POST', 'veckan/kor', {})
   assert.deepEqual([k2, j2.id], [200, a.id])
@@ -1029,6 +1151,17 @@ await test('veckans facit: veckor stängs, Efteranalysen skriver lärdomar och n
   assert.ok(t.includes(`vecka ${aktuell.nummer}`) && t.includes('köper vid öppning idag') && t.includes('**[UPPAT](<https://www.avanza.se/sok.html>)**') && t.includes('(2 veckor)'), t)
   aktuell.kopDag = kopDag
   lager.veckor.splice(0, 2)
+
+  // Kvällens Discord: en pågående vecka där UPPAT köptes dyrt och gått under stop-nivån
+  const dagar = A.lasChart(chart('UPPAT')).dagar
+  const pagaende = { id: V.mandagen(idag), nummer: 99, kopDag: dagar.at(-2).d, index: { symbol: 'SPY', kop: { d: dagar.at(-2).d, kurs: 500 } }, kandidater: [{ symbol: 'UPPAT', namn: 'Stadig Uppåt Inc', kurs: 1, signaler: ['trend'], kop: { d: dagar.at(-2).d, kurs: dagar.at(-2).o * 1.2 } }], regler: [], ai: { val: [{ symbol: 'UPPAT' }] } }
+  lager.veckor.push(pagaende)
+  const [, kvall] = await api('GET', 'discord')
+  const kt = kvall.meddelanden.join('\n')
+  assert.ok(kt.includes('**📅 Veckans aktier, vecka 99**') && kt.includes('⛔ **UPPAT** gick under stop-nivån'), kt)
+  const [, sidan] = await api('GET', 'veckan')
+  assert.equal(sidan.aktuell.kandidater[0].underStopp.d, dagar.at(-2).d)
+  lager.veckor.pop()
 })
 
 await test('om Yahoo är nere finns köpen kvar', async () => {

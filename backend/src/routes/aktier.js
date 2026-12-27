@@ -4,12 +4,12 @@ import {
   avanzaFalt, bedom, borsdag, facit, kursEfter, lasSymboler, marknadslage, nyckeltal, omBolaget, rensaAvanzaLank, resultat, SYMBOL, valjKandidater,
 } from '../aktier/analys.js';
 import { lager, spara } from '../aktier/lager.js';
-import { EGEN_LISTA, hamtaChart, hamtaFlera, hamtaLista, hamtaNyheter } from '../aktier/yahoo.js';
+import { EGEN_LISTA, hamtaChart, hamtaFlera, hamtaForhandel, hamtaLista, hamtaNyheter } from '../aktier/yahoo.js';
 import { aiPa } from '../aktier/ai.js';
 import { slutsats } from '../aktier/panel.js';
 import { fel_, jobb, panel, panelKort } from '../aktier/ko.js';
 import {
-  AVGIFT, byten, hittills, newYork, nyVecka, plusDagar, SIGNALER, signalStatistik, totalt, veckanDiscord, veckonummer,
+  aiLista, AVGIFT, byten, hittills, newYork, nyVecka, plusDagar, SIGNALER, signalStatistik, STOPP, totalt, veckanDiscord, veckansKvall, veckonummer,
 } from '../aktier/veckoregler.js';
 import { korVeckan, vantaPaVeckan, veckanFel, veckanPagar, visaKandidat } from '../aktier/veckan.js';
 import { byggDiscord } from '../aktier/discord.js';
@@ -434,8 +434,14 @@ router.get('/discord', asynk(async (req, res) => {
       sov(Math.max(0, 48_000 - (Date.now() - start))),
     ]);
   }
+  // Veckans aktier: hur det gått hittills, och vilka som gått under stop-nivån
+  const veckan = lager.veckor.filter((v) => v.index.kop && !v.stangd && aiLista(v).length).at(-1);
+  const slut = veckan
+    ? veckansKvall(veckan, await hamtaFlera([INDEX, ...aiLista(veckan)], { ttl: 5 * 60_000 }))
+    : [];
   const meddelanden = byggDiscord({
     dag,
+    slut,
     innehav: o.innehav,
     foljer: o.foljer,
     kandidater: topp.map((k) => {
@@ -474,7 +480,8 @@ router.get('/veckan', asynk(async (req, res) => {
     resultat: v.resultat || null,
     efteranalys: v.efteranalys || null,
     hittills: v.index.kop && !v.stangd ? hittills(v, charts) : null,
-    kandidater: v.kandidater.map((k) => visaKandidat(k, agda)),
+    kandidater: v.kandidater.map((k) => visaKandidat(k, agda, v.stangd ? null : charts)),
+    borslage: v.borslage || null,
   };
   res.json({
     ai: aiPa(),
@@ -486,7 +493,7 @@ router.get('/veckan', asynk(async (req, res) => {
     byten: aktuell ? byten(aktuell, forra) : null,
     facit: veckor.filter((v) => v.stangd).reverse().map((v) => ({
       id: v.id, nummer: v.nummer, kopt: v.index.kop.d, salt: v.index.salj.d, val: v.ai.val.map((x) => x.symbol), reserv: Boolean(v.ai.reserv),
-      ai: v.resultat.ai.netto, regler: v.resultat.regler.netto, index: v.resultat.index,
+      ai: v.resultat.ai.netto, aiStopp: (v.resultat.aiStopp ?? v.resultat.ai).netto, regler: v.resultat.regler.netto, index: v.resultat.index,
     })),
     totalt: totalt(veckor),
     signaler: Object.entries(SIGNALER).map(([id, s]) => ({ id, namn: s.namn, ...stat.rader[id], mogen: stat.mogen(id) })),
@@ -497,6 +504,7 @@ router.get('/veckan', asynk(async (req, res) => {
       return v ? { nummer: v.nummer, ...v.efteranalys } : null;
     })(),
     avgift: AVGIFT,
+    stopp: STOPP,
   });
 }));
 
@@ -533,8 +541,12 @@ router.get('/veckan/discord', asynk(async (req, res) => {
   const forraHittills = forra?.index.kop && !forra.stangd
     ? hittills(forra, await hamtaFlera([INDEX, ...forra.kandidater.map((k) => k.symbol)], { ttl: 5 * 60_000 }))
     : null;
+  // Färska siffror från förhandeln för det som köps idag
+  const kops = byten(vecka, forra).kop;
+  const fh = await Promise.allSettled(kops.map((s) => hamtaForhandel(s)));
+  const forhandel = Object.fromEntries(kops.flatMap((s, i) => (fh[i].status === 'fulfilled' && fh[i].value ? [[s, fh[i].value]] : [])));
   const meddelanden = veckanDiscord({
-    vecka, forra, forraHittills, summa: totalt(lager.veckor), lank: (k) => avanzaFalt(k.symbol, lager.avanza, k.namn).avanza,
+    vecka, forra, forraHittills, summa: totalt(lager.veckor), forhandel, lank: (k) => avanzaFalt(k.symbol, lager.avanza, k.namn).avanza,
   });
   return res.json({ skicka: true, vecka: vecka.nummer, meddelanden });
 }));
