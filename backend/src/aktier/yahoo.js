@@ -173,6 +173,7 @@ export const hamtaBolag = (symbol) =>
     return {
       valuta: f.financialCurrency || 'USD', // utländska bolag redovisar ofta i sin egen valuta
       bransch: [q.assetProfile?.sector, q.assetProfile?.industry].filter(Boolean).join(', ') || null,
+      sektor: q.assetProfile?.sector || null,
       beskrivning: q.assetProfile?.longBusinessSummary?.slice(0, 400) || null,
       kurs: tal(f.currentPrice),
       borsvarde: tal(d.marketCap),
@@ -195,3 +196,19 @@ export const hamtaBolag = (symbol) =>
       rapport: datum.filter((x) => x > Date.now() - 86_400_000).sort((a, b) => a - b)[0] ?? null,
     };
   });
+
+// Kursen i förhandeln (04:00–09:30 i New York) jämfört med senaste stängningen, eller null
+// om det inte finns någon färsk. Under förhandeln är regularMarketPrice gårdagens stängning.
+export const hamtaForhandel = (symbol) =>
+  cachad(`forhandel:${symbol}`, 5 * 60_000, async () => {
+    const p = process.env.AKTIER_YAHOO_URL
+      ? (await hamtaJson(`/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=price`)).quoteSummary.result[0].price
+      : (await (await yf()).quoteSummary(symbol, { modules: ['price'] }, { validateResult: false })).price;
+    const kurs = tal(p?.preMarketPrice);
+    const stangt = tal(p?.regularMarketPrice);
+    const t = p?.preMarketTime;
+    const ms = t instanceof Date ? t.getTime() : typeof tal(t) === 'number' ? tal(t) * 1000 : Date.parse(t);
+    if (!(kurs > 0) || !(stangt > 0) || !Number.isFinite(ms) || Date.now() - ms > 12 * 3600_000) return null;
+    return { kurs, procent: (kurs / stangt - 1) * 100, tid: ms };
+  });
+

@@ -2,9 +2,11 @@
 //
 //   1. Skannern letar efter aktier som brukar röra sig under en vecka: rapport i veckan,
 //      kraftigt ökad volym, ett fall som kan studsa, och stark trend.
-//   2. AI-panelen granskar de åtta bästa, och Veckochefen väljer högst fem.
+//   2. Börsläget avgör hur många som köps: fem, tre eller en. AI-panelen granskar de åtta
+//      bästa, och Veckochefen väljer. Branschen och förhandeln följer med som upplysning.
 //   3. AI:n låtsasköper sina val vid öppning och säljer vid öppning en vecka senare.
-//      Reglernas fem bästa, utan AI, köps på samma sätt. Båda jämförs med S&P 500.
+//      Reglernas bästa, utan AI, köps på samma sätt. Båda jämförs med S&P 500, och AI:ns val
+//      räknas också med stop-loss på −8 %.
 //   4. När veckan är slut skriver Efteranalysen vad den lärde sig. En lärdom måste stämma
 //      flera veckor innan Veckochefen får se den, för en enda vecka är mest slump.
 //
@@ -12,13 +14,13 @@
 
 import { avanzaFalt } from './analys.js';
 import { lager, spara } from './lager.js';
-import { EGEN_LISTA, hamtaBolag, hamtaFlera, hamtaLista } from './yahoo.js';
+import { EGEN_LISTA, hamtaBolag, hamtaFlera, hamtaForhandel, hamtaLista } from './yahoo.js';
 import { aiPa, fraga } from './ai.js';
 import { panel } from './ko.js';
 import { slutsats } from './panel.js';
 import {
-  aiLista, ANTAL_PANEL, ANTAL_SPARA, ANTAL_VAL, analysUnderlag, chefUnderlag, EFTERANALYSEN, forsokStanga, forstaKopdag, fyllPriser, INDEX,
-  mandagen, newYork, nyVecka, OPPNAR, plusDagar, procent, rapportIVeckan, lasRapporter, SIGNALER, signalStatistik, signalText, text, uppdateraLardomar,
+  aiLista, ANTAL_PANEL, ANTAL_SPARA, analysUnderlag, borslage, branschFor, chefUnderlag, SEKTORFONDER, stoppUtfall, VIX, EFTERANALYSEN, forsokStanga, forstaKopdag, fyllPriser, INDEX,
+  LAGE, mandagen, newYork, nyVecka, OPPNAR, plusDagar, procent, rapportIVeckan, lasRapporter, SIGNALER, signalStatistik, signalText, text, uppdateraLardomar,
   valjAi, veckoSignaler, veckonummer, VECKOCHEFEN,
 } from './veckoregler.js';
 
@@ -122,22 +124,40 @@ async function gorVeckan(id, nuMs, steg) {
   const franListor = [...new Set(listor.flatMap((r) => (r.status === 'fulfilled' ? r.value.map((q) => q.symbol) : [])))].slice(0, 120);
   const symboler = [...new Set([...rapporter.keys(), ...lager.foljer, ...lager.innehav.map((x) => x.symbol), ...EGEN_LISTA, ...franListor])].filter((s) => s !== INDEX);
   steg(`Hämtar kurser för ${symboler.length} aktier`);
-  const charts = await hamtaFlera([INDEX, ...symboler], { ttl: 15 * 60_000, lugnt: true });
+  const charts = await hamtaFlera([INDEX, VIX, ...SEKTORFONDER, ...symboler], { ttl: 15 * 60_000, lugnt: true });
   if (charts.size < 2) throw new Error('Yahoo svarar inte just nu. Prova igen om en stund.');
+  const spy = charts.get(INDEX);
+  const lage = borslage(spy, charts.get(VIX), nuMs);
+  const max = lage?.max ?? LAGE.gron.max;
 
-  const kandidater = [...charts].filter(([s, c]) => s !== INDEX && c.typ === 'EQUITY').flatMap(([symbol, c]) => {
+  const alla = [...charts].filter(([s, c]) => s !== INDEX && c.typ === 'EQUITY').flatMap(([symbol, c]) => {
     const r = veckoSignaler(c, nuMs, rapporter.get(symbol));
     if (!r.signaler.length) return [];
     return [{
       symbol, namn: c.namn, valuta: c.valuta, kurs: r.tal.kurs, signaler: r.signaler, poang: r.poang, bedomPoang: r.bedomning.poang,
       rorelse5: r.rorelse5, chock: r.chock, rapport: rapporter.get(symbol) ? { datum: rapporter.get(symbol).datum, tid: rapporter.get(symbol).tid } : null,
     }];
-  }).sort((a, b) => b.poang - a.poang).slice(0, ANTAL_SPARA);
+  }).sort((a, b) => b.poang - a.poang).slice(0, ANTAL_SPARA + 10);
+
+  // Branschen: sektorns fond mot S&P 500 senaste månaden. Ett plus för starka, en upplysning för svaga.
+  steg('Kollar branscherna');
+  const bolag = await Promise.allSettled(alla.map((k) => hamtaBolag(k.symbol)));
+  alla.forEach((k, i) => {
+    const b = bolag[i].status === 'fulfilled' ? branschFor(bolag[i].value.sektor, charts, spy, nuMs) : null;
+    if (!b) return;
+    k.bransch = b;
+    if (b.lage === 'stark') {
+      k.signaler.push('bransch');
+      k.poang = Math.round((k.poang + SIGNALER.bransch.vikt) * 10) / 10;
+    }
+  });
+  const kandidater = alla.sort((a, b) => b.poang - a.poang).slice(0, ANTAL_SPARA);
 
   const forra = lager.veckor.find((v) => v.id === plusDagar(id, -7));
   const agda = aiLista(forra);
   const granskade = kandidater.slice(0, ANTAL_PANEL);
-  const regler = kandidater.slice(0, ANTAL_VAL).map((k) => k.symbol);
+  // Börsläget sätter taket, för reglerna också
+  const regler = kandidater.slice(0, max).map((k) => k.symbol);
   let ai = null;
 
   if (aiPa() && granskade.length) {
@@ -151,16 +171,23 @@ async function gorVeckan(id, nuMs, steg) {
       }
     }
     const behoriga = granskade.filter((k) => k.panel && k.panel.veckor !== 'avsta');
+    // Har den redan rört sig i förhandeln? Finns bara vardagar före öppning.
+    const forhandel = await Promise.allSettled(behoriga.map((k) => hamtaForhandel(k.symbol)));
+    behoriga.forEach((k, i) => { if (forhandel[i].status === 'fulfilled' && forhandel[i].value) k.forhandel = forhandel[i].value; });
     steg('Veckochefen väljer');
     try {
       if (!behoriga.length) throw new Error(granskade.some((k) => k.panel) ? 'Panelen sa nej till alla' : 'Panelen kunde inte granska någon aktie');
       const { svar, av } = await fraga({
-        niva: 'stor', system: VECKOCHEFEN, underlag: chefUnderlag({ id, kopDag: borjan, granskade: behoriga, agda, lardomar: lager.lardomar, statistik: signalStatistik(lager.veckor) }), max: 2200, tank: 'medium',
+        niva: 'stor', system: VECKOCHEFEN, underlag: chefUnderlag({
+          id, kopDag: borjan, granskade: behoriga, agda, lardomar: lager.lardomar, statistik: signalStatistik(lager.veckor), lage, max,
+        }),
+        max: 2200,
+        tank: 'medium',
       });
-      ai = { ...valjAi(svar, behoriga.map((k) => k.symbol)), av };
+      ai = { ...valjAi(svar, behoriga.map((k) => k.symbol), max), av };
     } catch (err) {
       // Reglerna väljer bland dem panelen inte sagt nej till
-      ai = { val: behoriga.slice(0, ANTAL_VAL).map((k) => ({ symbol: k.symbol, varfor: '', risk: '' })), inte: [], text: '', reserv: true, fel: err.message };
+      ai = { val: behoriga.slice(0, max).map((k) => ({ symbol: k.symbol, varfor: '', risk: '' })), inte: [], text: '', reserv: true, fel: err.message };
     }
   } else {
     ai = { val: regler.map((symbol) => ({ symbol, varfor: '', risk: '' })), inte: [], text: '', reserv: true, fel: aiPa() ? 'Inga aktier hade någon signal' : 'AI:n är inte påslagen (GROQ_API_KEY saknas)' };
@@ -170,7 +197,7 @@ async function gorVeckan(id, nuMs, steg) {
   let kopDag = forstaKopdag(nuMs + (Date.now() - startReal));
   if (kopDag < id) kopDag = id;
   const vecka = {
-    id, nummer: veckonummer(id), skapad: Date.now(), kopDag, kalender: kalla,
+    id, nummer: veckonummer(id), skapad: Date.now(), kopDag, kalender: kalla, borslage: lage,
     index: { symbol: INDEX }, kandidater, regler, ai,
   };
   // Någon kan ha hunnit köpa (dubbelklick, timern): skriv aldrig över en vecka som köpts
@@ -250,11 +277,18 @@ export function startaVeckan() {
 // ---------- till sidan ----------
 
 // Det sidan behöver om en aktie i veckan
-export function visaKandidat(k, agda) {
+// charts: för veckor som pågår, så att sidan kan visa om aktien gått under stop-nivån
+export function visaKandidat(k, agda, charts = null) {
+  const namn = (s) => {
+    if (s === 'rapport' && k.rapport) return signalText({ ...k, signaler: ['rapport'] }).replace(/^r/, 'R');
+    if (s === 'bransch' && k.bransch) return `Stark bransch: ${k.bransch.namn.toLowerCase()}`;
+    return SIGNALER[s].namn;
+  };
   return {
     ...k,
     ...avanzaFalt(k.symbol, lager.avanza, k.namn),
-    signaler: k.signaler.map((s) => ({ id: s, namn: s === 'rapport' && k.rapport ? signalText({ ...k, signaler: ['rapport'] }).replace(/^r/, 'R') : SIGNALER[s].namn })),
+    signaler: k.signaler.map((s) => ({ id: s, namn: namn(s) })),
+    underStopp: charts && k.kop && !k.salj ? stoppUtfall(charts.get(k.symbol), k.kop) : k.stopp || null,
     procent: procent(k),
     ager: agda.has(k.symbol),
   };

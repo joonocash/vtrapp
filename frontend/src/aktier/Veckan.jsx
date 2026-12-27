@@ -1,6 +1,6 @@
-// Veckans aktier: före öppning första handelsdagen väljer AI:n högst fem aktier som kan
+// Veckans aktier: före öppning första handelsdagen väljer AI:n upp till fem aktier som kan
 // röra sig under veckan. Den låtsasköper dem och säljer vid öppning en vecka senare.
-// Facit jämför AI:n med reglernas fem bästa och med S&P 500, efter avgifter.
+// Börsläget avgör hur många. Facit jämför AI:n med reglernas bästa och med S&P 500, efter avgifter.
 import { useEffect, useState } from 'react';
 import { Check, RefreshCw, Trash2, TriangleAlert } from 'lucide-react';
 import { anropa, useAktier } from './api.js';
@@ -8,7 +8,7 @@ import { datum, klocka, kurs, procent, tal } from './format.js';
 import { AvanzaKnapp, Fel, Knapp, KollKnapp, Procent, SparaLank } from './ui.jsx';
 import { Laddar, Panel, Ruta, Tom } from '../wow/ui.jsx';
 
-const FARG = { rapport: '#ffd166', volym: '#9dbbff', studs: '#fdba74', trend: '#86efac' };
+const FARG = { rapport: '#ffd166', volym: '#9dbbff', studs: '#fdba74', trend: '#86efac', bransch: '#c4b5fd' };
 
 function Signaler({ lista }) {
   return (
@@ -40,6 +40,7 @@ function Val({ rad, val, behalls, kop, sparaLank }) {
         </div>
       </div>
       <Signaler lista={rad.signaler} />
+      <Extra rad={rad} />
       {(val.varfor || val.risk) && (
         <dl className="flex flex-col gap-2 text-sm">
           {val.varfor && <div><dt className="text-xs font-medium text-[#86efac]">Varför</dt><dd className="text-gray-200">{val.varfor}</dd></div>}
@@ -55,6 +56,38 @@ function Val({ rad, val, behalls, kop, sparaLank }) {
       </div>
       {letar && !rad.harLank && <SparaLank rad={rad} sparaLank={sparaLank} stang={() => setLetar(false)} />}
     </li>
+  );
+}
+
+// Förhandeln, stop-nivån och en svag bransch: det som kan ändra ett köp
+function Extra({ rad }) {
+  const f = rad.forhandel;
+  const rader = [
+    rad.underStopp && [`Under stop-nivån sedan ${datum(rad.underStopp.d)}`, '#fca5a5'],
+    f && Math.abs(f.procent) >= 0.05 && [`Förhandeln ${procent(f.procent)}${f.procent >= 4 ? ', köpet blir dyrare' : f.procent <= -4 ? ', kolla nyheterna' : ''}`, Math.abs(f.procent) >= 4 ? '#ffd166' : '#b4bdd0'],
+    rad.bransch?.lage === 'svag' && [`Svag bransch: ${rad.bransch.namn.toLowerCase()}, ${procent(rad.bransch.mot)} mot S&P 500`, '#b4bdd0'],
+  ].filter(Boolean);
+  if (!rader.length) return null;
+  return (
+    <ul className="flex flex-col gap-0.5 text-[13px]">
+      {rader.map(([t, farg]) => <li key={t} style={{ color: farg }}>{t}</li>)}
+    </ul>
+  );
+}
+
+const LAGEN = { gron: ['grönt', '#4ade80'], gul: ['gult', '#ffd166'], rod: ['rött', '#f87171'] };
+
+function Borslage({ lage }) {
+  if (!lage) return null;
+  const [namn, farg] = LAGEN[lage.lage];
+  return (
+    <div className="flex items-start gap-2.5 rounded-xl bg-ink-high px-4 py-3">
+      <span className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: farg }} aria-hidden="true" />
+      <p className="text-sm text-gray-200">
+        <span className="font-medium text-white">Börsläget är {namn}, högst {lage.max} köp.</span>{' '}
+        <span className="text-gray-400">{lage.skal.join('. ')}.</span>
+      </p>
+    </div>
   );
 }
 
@@ -104,20 +137,26 @@ function Status({ data, upptagen, kor }) {
 function Facit({ data }) {
   const t = data.totalt;
   return (
-    <Panel titel="Facit" under={`Låtsasköp vid öppning, sälj vid öppning en vecka senare. Efter ${tal(data.avgift * 2, 0)} % i avgift per byte: courtage och valutaväxling, ${tal(data.avgift / 2, 2)} % vardera åt varje håll.`}>
+    <Panel titel="Facit" under={`Låtsasköp vid öppning, sälj vid öppning en vecka senare. Efter ${tal(data.avgift * 2, 0)} % i avgift per byte: courtage och valutaväxling, ${tal(data.avgift / 2, 2)} % vardera åt varje håll. Med stop säljs en aktie direkt om den faller ${data.stopp} % under köpet.`}>
       {t.veckor ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Ruta etikett="AI:ns val, totalt" varde={procent(t.ai)} farg={t.ai >= t.index ? '#4ade80' : '#f87171'} under={`Slog S&P 500 ${t.aiSlog} av ${t.veckor} veckor`} />
-            <Ruta etikett="Reglernas fem bästa" varde={procent(t.regler)} farg={t.regler >= t.index ? '#4ade80' : '#f87171'} under={`Slog S&P 500 ${t.reglerSlog} av ${t.veckor} veckor`} />
+            <Ruta etikett={`AI:ns val med stop −${data.stopp} %`} varde={procent(t.aiStopp)} farg={t.aiStopp >= t.index ? '#4ade80' : '#f87171'} under={`Slog S&P 500 ${t.aiStoppSlog} av ${t.veckor} veckor`} />
+            <Ruta etikett="Reglernas bästa" varde={procent(t.regler)} farg={t.regler >= t.index ? '#4ade80' : '#f87171'} under={`Slog S&P 500 ${t.reglerSlog} av ${t.veckor} veckor`} />
             <Ruta etikett="S&P 500, utan avgifter" varde={procent(t.index)} farg="#d5dbe7" under={`${t.veckor} ${t.veckor === 1 ? 'vecka' : 'veckor'}`} />
           </div>
+          <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
+            <div><dt className="text-xs text-gray-400">AI mot S&P 500</dt><dd className="text-gray-200">{t.slump.aiIndex.text}.</dd></div>
+            <div><dt className="text-xs text-gray-400">AI mot reglerna</dt><dd className="text-gray-200">{t.slump.aiRegler.text}.</dd></div>
+          </dl>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[300px] text-sm">
+            <table className="w-full text-[13px] sm:text-sm">
               <thead>
                 <tr className="text-left text-xs text-gray-400">
                   <th scope="col" className="py-2 pr-3 font-medium">Vecka</th>
                   <th scope="col" className="py-2 pr-3 text-right font-medium">AI</th>
+                  <th scope="col" className="hidden py-2 pr-3 text-right font-medium sm:table-cell">Med stop</th>
                   <th scope="col" className="py-2 pr-3 text-right font-medium">Regler</th>
                   <th scope="col" className="py-2 text-right font-medium">S&P 500</th>
                 </tr>
@@ -129,9 +168,10 @@ function Facit({ data }) {
                       <span className="text-white">v. {v.nummer}</span>
                       <span className="block text-xs text-gray-400">{v.val.length ? v.val.join(', ') : 'inga köp'}{v.reserv ? ' (reglerna valde)' : ''}</span>
                     </th>
-                    <td className="py-2 pr-3 text-right"><Procent x={v.ai} /></td>
-                    <td className="py-2 pr-3 text-right"><Procent x={v.regler} /></td>
-                    <td className="py-2 text-right"><Procent x={v.index} /></td>
+                    <td className="whitespace-nowrap py-2 pr-2 text-right sm:pr-3"><Procent x={v.ai} /></td>
+                    <td className="hidden whitespace-nowrap py-2 pr-3 text-right sm:table-cell"><Procent x={v.aiStopp} /></td>
+                    <td className="whitespace-nowrap py-2 pr-2 text-right sm:pr-3"><Procent x={v.regler} /></td>
+                    <td className="whitespace-nowrap py-2 text-right"><Procent x={v.index} /></td>
                   </tr>
                 ))}
               </tbody>
@@ -245,8 +285,8 @@ export default function Veckan({ version, kop, sparaLank }) {
           <h2 className="font-display text-[19px] font-semibold text-white">{v ? `Vecka ${v.nummer}` : 'Veckans aktier'}</h2>
           <p className="mt-1 max-w-2xl text-sm text-gray-400">
             {v
-              ? <>AI:n {v.kopt ? 'köpte' : 'köper'} på låtsas vid öppning {datum(v.kopt || v.kopDag)} och säljer vid öppning {datum(v.salt || v.saljDag)}. Den letar efter rapporter i veckan, kraftigt ökad volym, fall som kan studsa och stark trend. Panelen granskar de åtta bästa, och Veckochefen väljer högst fem.</>
-              : <>Före öppning första handelsdagen letar AI:n efter aktier som kan röra sig under veckan, och låtsasköper högst fem. En vecka senare säljer den och ser hur det gick.</>}
+              ? <>AI:n {v.kopt ? 'köpte' : 'köper'} på låtsas vid öppning {datum(v.kopt || v.kopDag)} och säljer vid öppning {datum(v.salt || v.saljDag)}. Den letar efter rapporter i veckan, kraftigt ökad volym, fall som kan studsa och stark trend. Panelen granskar de åtta bästa, och Veckochefen väljer så många som börsläget tillåter.</>
+              : <>Före öppning första handelsdagen letar AI:n efter aktier som kan röra sig under veckan, och låtsasköper upp till fem. En vecka senare säljer den och ser hur det gick.</>}
           </p>
         </div>
         {!data.ai && <p className="text-sm text-[#fdba74]">AI:n är inte på, så reglerna väljer. Lägg in GROQ_API_KEY i backend/.env på servern.</p>}
@@ -255,11 +295,12 @@ export default function Veckan({ version, kop, sparaLank }) {
 
         {v && (
           <>
+            <Borslage lage={v.borslage} />
             {data.byten && forra && <Byten byten={data.byten} forra={forra} gjort={Boolean(v.kopt)} />}
             {v.hittills && (
               <div className="grid gap-3 sm:grid-cols-3">
                 <Ruta etikett="AI:ns val hittills" varde={procent(v.hittills.ai)} farg={v.hittills.ai >= (v.hittills.index ?? 0) ? '#4ade80' : '#f87171'} under="Före avgifter" />
-                <Ruta etikett="Reglernas fem hittills" varde={procent(v.hittills.regler)} farg="#d5dbe7" under="Före avgifter" />
+                <Ruta etikett="Reglernas val hittills" varde={procent(v.hittills.regler)} farg="#d5dbe7" under="Före avgifter" />
                 <Ruta etikett="S&P 500 hittills" varde={procent(v.hittills.index)} farg="#d5dbe7" under={`Sedan öppningen ${datum(v.kopt, false)}`} />
               </div>
             )}
@@ -277,7 +318,7 @@ export default function Veckan({ version, kop, sparaLank }) {
       </section>
 
       {v && ovriga.length > 0 && (
-        <Panel titel="Fler kandidater" under={`Sorterade efter signaler. Reglerna köper de fem översta, utan AI.${v.kalender ? ` Rapporterna kommer från ${v.kalender}.` : ' Rapportkalendern gick inte att nå.'}`}>
+        <Panel titel="Fler kandidater" under={`Sorterade efter signaler. Reglerna köper de översta, utan AI, lika många som börsläget tillåter.${v.kalender ? ` Rapporterna kommer från ${v.kalender}.` : ' Rapportkalendern gick inte att nå.'}`}>
           <ul className="flex flex-col">
             {ovriga.map((k) => {
               const inte = v.ai.inte?.find((x) => x.symbol === k.symbol);
@@ -298,6 +339,7 @@ export default function Veckan({ version, kop, sparaLank }) {
                   </div>
                   <div className="flex w-full flex-col gap-1">
                     <Signaler lista={k.signaler} />
+                    <Extra rad={k} />
                     {inte && <p className="text-[13px] text-gray-300">Valdes inte: {inte.varfor}</p>}
                     {v.regler.includes(k.symbol) && <p className="text-xs text-gray-400">Reglerna köper den här veckan.</p>}
                   </div>
