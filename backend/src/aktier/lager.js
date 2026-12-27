@@ -9,7 +9,8 @@ const DIR = process.env.AKTIER_DATA_DIR
   || path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'data');
 const FIL = path.join(DIR, 'aktier.json');
 
-const TOM = { innehav: [], salda: [], foljer: [], avanza: {}, logg: [], panel: {} };
+// veckor och lardomar hör till Veckans aktier
+const TOM = { innehav: [], salda: [], foljer: [], avanza: {}, logg: [], panel: {}, veckor: [], lardomar: [] };
 
 function las() {
   if (!fs.existsSync(FIL)) return structuredClone(TOM);

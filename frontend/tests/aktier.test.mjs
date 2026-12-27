@@ -11,7 +11,8 @@ import { byggDiscord, kortNamn, PASSAR, rorelse } from '../../backend/src/aktier
 import * as P from '../../backend/src/aktier/panel.js'
 import { glomVila } from '../../backend/src/aktier/ai.js'
 import { hittaOverlevnad, rensaHtml, senasteRapport } from '../../backend/src/aktier/sec.js'
-import { chart, kvartal, startaYahoo, BOLAG } from './aktier-yahoo.mjs'
+import * as V from '../../backend/src/aktier/veckoregler.js'
+import { chart, handelsdagar, kvartal, startaYahoo, BOLAG } from './aktier-yahoo.mjs'
 
 let passed = 0
 const test = async (name, fn) => {
@@ -348,6 +349,195 @@ await test('över dagen är alltid nej, med skälet i siffror', () => {
   assert.ok(dag.text.includes('2,1\u00a0%') && dag.text.includes('runt 1\u00a0%'))
 })
 
+// ---------- veckans aktier ----------
+
+await test('veckan: valet gäller den här veckan till onsdag, sen nästa', () => {
+  const v = (iso) => V.nyVecka(tid(iso))
+  assert.deepEqual(v('2026-12-27T15:00:00Z'), { id: '2026-12-28', kopDag: '2026-12-28' }) // söndag
+  assert.deepEqual(v('2026-12-28T13:00:00Z'), { id: '2026-12-28', kopDag: '2026-12-28' }) // måndag 8:00 i New York
+  assert.deepEqual(v('2026-12-28T15:00:00Z'), { id: '2026-12-28', kopDag: '2026-12-29' }) // börsen har öppnat
+  assert.deepEqual(v('2026-12-30T13:00:00Z'), { id: '2026-12-28', kopDag: '2026-12-30' }) // onsdag morgon
+  assert.deepEqual(v('2026-12-30T15:00:00Z'), { id: '2027-01-04', kopDag: '2027-01-04' }) // onsdag efter öppning
+  assert.deepEqual(v('2027-01-01T23:00:00Z'), { id: '2027-01-04', kopDag: '2027-01-04' }) // fredag kväll
+  assert.equal(V.veckonummer('2026-12-28'), 53)
+  assert.equal(V.veckonummer('2027-01-04'), 1)
+  assert.equal(V.veckonummer('2026-06-15'), 25)
+  assert.equal(V.oppnarISverige('2026-12-28'), '15:30')
+  assert.equal(V.oppnarISverige('2027-03-15'), '14:30') // USA har bytt till sommartid, Sverige inte än
+  assert.equal(V.dagText('2027-01-04'), 'måndag 4 jan')
+})
+
+await test('veckan: rapporterna från Nasdaq, och vilka som räknas', () => {
+  const r = V.lasRapporter({ data: { rows: [
+    { symbol: 'aapl', marketCap: '$3,912,000,000,000', time: 'time-after-hours' },
+    { symbol: 'BRK/B', marketCap: 'N/A', time: 'time-pre-market' },
+    { symbol: '<script>', marketCap: '$1' },
+  ] } }, '2026-12-29')
+  assert.deepEqual(r, [
+    { symbol: 'AAPL', datum: '2026-12-29', tid: 'efter', borsvarde: 3.912e12 },
+    { symbol: 'BRK-B', datum: '2026-12-29', tid: 'fore', borsvarde: null },
+  ])
+  assert.deepEqual(V.lasRapporter({ data: { rows: null } }, '2026-12-29'), [])
+  const med = (datum, tid) => V.rapportIVeckan({ datum, tid }, '2026-12-28', '2026-12-28')
+  assert.equal(med('2026-12-28', 'fore'), false) // syns redan i köpkursen
+  assert.equal(med('2026-12-28', 'efter'), true)
+  assert.equal(med('2027-01-01', null), true)
+  assert.equal(med('2027-01-04', 'fore'), false)
+  assert.equal(med('2026-12-25', 'efter'), false)
+})
+
+// Ett påhittat chart: stängningskurser och volymer, sista dagen fredag 18 december
+const egen = (stang, volym) => {
+  const tider = handelsdagar(tid('2026-12-18T21:10:00Z') / 1000, stang.length)
+  const sista = tider.at(-1)
+  return A.lasChart({ chart: { result: [{
+    meta: { symbol: 'X', currency: 'USD', shortName: 'X', instrumentType: 'EQUITY', exchangeTimezoneName: 'America/New_York', regularMarketPrice: stang.at(-1), regularMarketTime: sista + 6.5 * 3600, regularMarketVolume: volym.at(-1), currentTradingPeriod: { regular: { start: sista, end: sista + 6.5 * 3600 } } },
+    timestamp: tider, indicators: { quote: [{ close: stang, open: stang, high: stang, low: stang, volume: volym }] },
+  }] } })
+}
+
+await test('veckan: signalerna volym, studs och rapport', () => {
+  const nu = tid('2026-12-20T15:00:00Z')
+  const lugnt = Array.from({ length: 260 }, (_, i) => 50 + i * 0.04)
+  const vanlig = lugnt.map(() => 1e6)
+  // Tre gånger så mycket volym senaste veckan, men kursen står still
+  const v = V.veckoSignaler(egen(lugnt, vanlig.map((x, i) => (i >= 255 ? 3e6 : x))), nu, null)
+  assert.ok(v.signaler.includes('volym'), JSON.stringify(v))
+  assert.ok(Math.abs(v.chock - 3) < 0.01)
+  assert.ok(!V.veckoSignaler(egen(lugnt, vanlig), nu, null).signaler.includes('volym'))
+  // Föll 8 % senaste veckan men ligger över 200-dagarssnittet
+  const brant = lugnt.map((_, i) => 50 + i * 0.1)
+  const fall = brant.map((x, i) => (i >= 255 ? brant[254] * (1 - 0.018 * (i - 254)) : x))
+  const s = V.veckoSignaler(egen(fall, vanlig), nu, null)
+  assert.ok(s.signaler.includes('studs') && s.rorelse5 < -6, JSON.stringify(s))
+  // Rapport väger tyngst
+  const r = V.veckoSignaler(egen(lugnt, vanlig), nu, { datum: '2026-12-22' })
+  assert.ok(r.signaler.includes('rapport') && r.poang >= 40)
+  // Billigt skräp får inga signaler alls, inte ens med rapport
+  assert.deepEqual(V.veckoSignaler(egen(lugnt.map((x) => x / 40), vanlig), nu, { datum: '2026-12-22' }).signaler, [])
+})
+
+await test('veckan: Veckochefen kan bara välja bland dem panelen inte sagt nej till', () => {
+  const svar = { val: [{ symbol: 'b', varfor: ' Bra  trend ', risk: 'Hög' }, { symbol: 'X' }, { symbol: 'B' }, { symbol: 'A' }, ...'CDEF'.split('').map((symbol) => ({ symbol }))], valdes_inte: [{ symbol: 'A', varfor: 'vald ändå' }, { symbol: 'Z', varfor: 'okänd' }, { symbol: 'G', varfor: 'för dyr' }], text: 'Hej' }
+  const v = V.valjAi(svar, ['A', 'B', 'C', 'D', 'E', 'F', 'G'])
+  assert.deepEqual(v.val.map((x) => x.symbol), ['B', 'A', 'C', 'D', 'E'])
+  assert.equal(v.val[0].varfor, 'Bra trend')
+  assert.deepEqual(v.inte, [{ symbol: 'G', varfor: 'för dyr' }])
+  assert.deepEqual(V.valjAi(null, ['A']), { val: [], inte: [], text: '' })
+})
+
+// Två veckor på låtsas-kurserna, med fredag 18 december som "nu"
+const tvaVeckor = () => {
+  const k = (symbol, signaler) => ({ symbol, namn: BOLAG[symbol][0], valuta: 'USD', kurs: 1, signaler })
+  return [
+    { id: '2026-12-07', nummer: 50, kopDag: '2026-12-07', index: { symbol: 'SPY' }, kandidater: [k('UPPAT', ['trend']), k('LUGN', ['rapport', 'trend']), k('NERAT', ['studs'])], regler: ['LUGN', 'NERAT'], ai: { val: [{ symbol: 'UPPAT', varfor: 'A', risk: 'B' }, { symbol: 'LUGN', varfor: 'C', risk: 'D' }], inte: [] } },
+    { id: '2026-12-14', nummer: 51, kopDag: '2026-12-14', index: { symbol: 'SPY' }, kandidater: [k('UPPAT', ['trend']), k('LUGN', ['trend'])], regler: ['LUGN'], ai: { val: [{ symbol: 'UPPAT', varfor: 'E', risk: 'F' }], inte: [] } },
+  ]
+}
+
+await test('veckan: köp vid öppning, sälj vid öppning veckan efter, med avgifter', () => {
+  const nu = tid('2026-12-18T21:10:00Z')
+  const charts = new Map(['SPY', 'UPPAT', 'LUGN', 'NERAT'].map((s) => [s, A.lasChart(chart(s, nu / 1000))]))
+  const [v1, v2] = tvaVeckor()
+  assert.equal(V.fyllPriser(v1, charts, nu), true)
+  assert.equal(V.fyllPriser(v2, charts, nu), true)
+  const oppen = (s, d) => charts.get(s).dagar.find((x) => x.d === d).o
+  assert.deepEqual(v1.index.kop, { d: '2026-12-07', kurs: oppen('SPY', '2026-12-07') })
+  assert.deepEqual(v1.kandidater[0].salj, { d: '2026-12-14', kurs: oppen('UPPAT', '2026-12-14') })
+  assert.equal(v2.index.salj, undefined) // 21 december har inte kommit
+  assert.equal(V.forsokStanga(v2, [v1, v2], nu), false)
+  assert.equal(V.forsokStanga(v1, [v1, v2], nu), true)
+  const r = v1.resultat
+  const pct = (s) => (oppen(s, '2026-12-14') / oppen(s, '2026-12-07') - 1) * 100
+  // UPPAT behålls till vecka 51: bara köpavgiften. LUGN köps och säljs: båda.
+  const uppat = ((1 + pct('UPPAT') / 100) / 1.005 - 1) * 100
+  const lugn = ((1 + pct('LUGN') / 100) * 0.995 / 1.005 - 1) * 100
+  assert.ok(Math.abs(r.ai.netto - (uppat + lugn) / 2) < 1e-9)
+  assert.ok(Math.abs(r.ai.brutto - (pct('UPPAT') + pct('LUGN')) / 2) < 1e-9)
+  assert.deepEqual(r.ai.rader.map((x) => x.avgift), [0.5, 1])
+  assert.deepEqual(r.regler.rader.map((x) => x.avgift), [0.5, 1]) // LUGN finns kvar hos reglerna
+  assert.ok(Math.abs(r.index - pct('SPY')) < 1e-9)
+  const t = V.totalt([v1, v2])
+  assert.equal(t.veckor, 1)
+  assert.ok(Math.abs(t.ai - r.ai.netto) < 1e-9)
+  // Alla tre kandidaterna räknas i signalernas facit, inte bara de som köptes
+  const st = V.signalStatistik([v1, v2])
+  assert.deepEqual([st.veckor, st.rader.alla.antal, st.rader.trend.antal, st.rader.studs.antal, st.rader.volym.antal], [1, 3, 2, 1, 0])
+  assert.ok(Math.abs(st.rader.studs.mot - (pct('NERAT') - pct('SPY'))) < 1e-9)
+  assert.equal(st.mogen('trend'), false)
+  // Inga aktier = pengarna står still
+  assert.deepEqual(V.portfolj(v1, []), { brutto: 0, netto: 0, rader: [] })
+})
+
+await test('veckan: dagens stapel räknas först när börsen öppnat', () => {
+  const c = A.lasChart(chart('SPY', tid('2026-12-21T14:40:00Z') / 1000))
+  assert.equal(V.oppning(c, '2026-12-21', tid('2026-12-21T14:33:00Z')), null)
+  assert.equal(V.oppning(c, '2026-12-21', tid('2026-12-21T14:40:00Z')).d, '2026-12-21')
+  assert.equal(V.oppning(c, '2026-12-19', tid('2026-12-21T14:40:00Z')).d, '2026-12-21') // helgen hoppas över
+  assert.equal(V.oppning(c, '2026-12-22', tid('2026-12-21T14:40:00Z')), null)
+})
+
+await test('veckan: en lärdom måste stämma tre veckor innan den används', () => {
+  let n = 0
+  const id = () => `l${++n}`
+  let { lardomar: l, nya } = V.uppdateraLardomar([], { nya: ['Rapporter lönar sig', 'rapporter lönar sig', 'Fall studsar'] }, 'v1', id)
+  assert.deepEqual([l.map((x) => x.text), nya], [['Rapporter lönar sig', 'Fall studsar'], ['l1', 'l2']])
+  // Samma vecka som den skrevs räknas inte
+  ;({ lardomar: l } = V.uppdateraLardomar(l, { bedomning: [{ id: 'l1', stamde: true }] }, 'v1', id))
+  assert.equal(l[0].stamde, 0)
+  const vecka = (v, a, b) => ({ lardomar: l } = V.uppdateraLardomar(l, { bedomning: [{ id: 'l1', stamde: a }, { id: 'l2', stamde: b }, { id: 'l2', stamde: b }, { id: 'okand', stamde: true }] }, v, id))
+  vecka('v2', true, false)
+  vecka('v3', true, null)
+  assert.deepEqual([l[0].status, l[0].stamde, l[1].stammeInte], ['gissning', 2, 1])
+  vecka('v4', true, false)
+  vecka('v5', 'ja', false)
+  assert.deepEqual([l[0].status, l[0].stamde, l[1].status, l[1].stammeInte], ['anvands', 3, 'avfardad', 3])
+  // Tappar den stödet blir den gissning igen
+  vecka('v6', false, true)
+  vecka('v7', false, true)
+  assert.equal(l[0].status, 'gissning')
+  assert.equal(l[1].stamde, 0) // avfärdade bedöms inte mer
+  // Högst tolv i spel
+  for (let i = 0; i < 6; i++) ({ lardomar: l } = V.uppdateraLardomar(l, { nya: [`a${i}`, `b${i}`, `c${i}`] }, `w${i}`, id))
+  assert.equal(l.filter((x) => x.status !== 'avfardad').length, 12)
+  // Lärdomen som används och den avfärdade är kvar, de äldsta gissningarna har fått gå
+  assert.deepEqual(l.slice(0, 2).map((x) => x.status), ['gissning', 'avfardad'])
+  assert.ok(!l.some((x) => ['a0', 'b0', 'c0', 'a1', 'b1', 'c1', 'a2'].includes(x.text)))
+})
+
+await test('veckan: Veckochefen ser lärdomar som stämt och signaler med nog många veckor', () => {
+  const nu = tid('2026-12-18T21:10:00Z')
+  const charts = new Map(['SPY', 'UPPAT', 'LUGN', 'NERAT'].map((s) => [s, A.lasChart(chart(s, nu / 1000))]))
+  const [v1] = tvaVeckor()
+  V.fyllPriser(v1, charts, nu)
+  v1.stangd = 1
+  const granskad = { ...v1.kandidater[1], kurs: 225.5, rorelse5: 1.23, chock: 2.5, rapport: { datum: '2026-12-31', tid: 'efter' }, panel: { veckor: 'tveksamt', text: 'Rimligt.', emot: 'Dyr.', sparrar: ['Rapporten kommer inom en vecka'] } }
+  const lardomar = [{ id: 'a', text: 'Stämmer ofta', status: 'anvands' }, { id: 'b', text: 'Bara en gissning', status: 'gissning' }]
+  let u = V.chefUnderlag({ id: '2026-12-28', kopDag: '2026-12-28', granskade: [granskad], agda: ['LUGN'], lardomar, statistik: V.signalStatistik([v1]) })
+  for (const t of ['måndag 28 dec', 'måndag 4 jan', 'rapport torsdag efter stängning', '+1,2 %', '2,5 gånger', 'Panelen om några veckor: tveksamt', 'Skeptikern: Dyr.', 'Den köptes förra veckan', 'Stämmer ofta']) assert.ok(u.includes(t), `${t}\n${u}`)
+  assert.ok(!u.includes('Bara en gissning') && !u.includes('Så har signalerna gått'))
+  // Fyra veckor med tre aktier = mogen för trend? Nej, tio aktier behövs
+  const fyra = [1, 2, 3, 4].map(() => ({ ...v1 }))
+  assert.equal(V.signalStatistik(fyra).mogen('trend'), false)
+  assert.equal(V.signalStatistik([...fyra, ...fyra]).mogen('trend'), true)
+  u = V.chefUnderlag({ id: '2026-12-28', kopDag: '2026-12-28', granskade: [granskad], agda: [], lardomar: [], statistik: V.signalStatistik([...fyra, ...fyra]) })
+  assert.ok(u.includes('Stark trend:') && !u.includes('Har fallit och kan studsa:'), u)
+})
+
+await test('veckan: Discord säger vad som säljs, behålls och köps', () => {
+  const nu = tid('2026-12-18T21:10:00Z')
+  const charts = new Map(['SPY', 'UPPAT', 'LUGN', 'NERAT'].map((s) => [s, A.lasChart(chart(s, nu / 1000))]))
+  const [v1, v2] = tvaVeckor()
+  V.fyllPriser(v1, charts, nu)
+  V.forsokStanga(v1, [v1, v2], nu)
+  v2.ai.val.push({ symbol: 'NERAT', varfor: 'Har fallit för mycket.', risk: 'Kan falla mer. @everyone <@123>' })
+  v2.kandidater.push({ symbol: 'NERAT', namn: 'Nedåt Holdings', kurs: 12.5, signaler: ['studs', 'rapport'], rapport: { datum: '2026-12-17', tid: 'efter' } })
+  const t = V.veckanDiscord({ vecka: v2, forra: v1, forraHittills: { ai: 1.25, regler: -2, index: 0.4 }, summa: V.totalt([v1, v2]), lank: (k) => `https://www.avanza.se/sok.html#${k.symbol}` }).join('\n')
+  for (const x of ['## 📅 Veckans aktier · vecka 51', 'måndag 21 dec', '**🔴 Sälj vid öppning** (förra veckans val)\n**[LUGN](<https://www.avanza.se/sok.html#LUGN>)** Lugn Tillväxt', '**🟡 Behåll**\n**[UPPAT]', '**[NERAT](<', '$12,50 · har fallit och kan studsa, rapport torsdag efter stängning', '-# Varför: Har fallit för mycket.', '-# Risk: Kan falla mer. @\u200beveryone <\u200b@123>', 'AI +1,3 % · reglerna −2,0 % · S&P 500 +0,4 %', '(1 vecka)', 'råd att förlora']) assert.ok(t.includes(x), `${x}\n${t}`)
+  const tom = V.veckanDiscord({ vecka: { ...v2, ai: { val: [], reserv: true } }, forra: null, summa: { veckor: 0 }, lank: () => 'x' }).join('\n')
+  assert.ok(tom.includes('valde inga aktier') && tom.includes('reglerna valde') && !tom.includes('Sälj') && !tom.includes('Sedan start'))
+})
+
 // ---------- hela API:t ----------
 
 const yahoo = await startaYahoo()
@@ -358,11 +548,13 @@ process.env.GROQ_URL = `http://127.0.0.1:${yahoo.address().port}/groq`
 process.env.GEMINI_URL = `http://127.0.0.1:${yahoo.address().port}/gemini`
 process.env.SEC_URL = `http://127.0.0.1:${yahoo.address().port}`
 process.env.SEC_KONTAKT = 'jag@example.com'
+process.env.AKTIER_NASDAQ_URL = `http://127.0.0.1:${yahoo.address().port}`
 process.env.GEMINI_PAUSER = '5,10'
 for (const k of ['GROQ_API_KEY', 'GROQ_MODEL', 'GROQ_MODEL_LITEN', 'GEMINI_API_KEY', 'GEMINI_MODEL']) delete process.env[k]
 const express = createRequire(new URL('../../backend/package.json', import.meta.url))('express')
 const { default: router, dagligtFacit } = await import('../../backend/src/routes/aktier.js')
 const { lager } = await import('../../backend/src/aktier/lager.js')
+const W = await import('../../backend/src/aktier/veckan.js')
 const app = express().use(express.json()).use('/api/aktier', router).use((e, q, s, n) => s.status(500).json({ error: e.message }))
 const server = await new Promise((k) => { const s = app.listen(0, '127.0.0.1', () => k(s)) })
 const api = async (metod, vag, body) => {
@@ -709,6 +901,134 @@ await test('facit skiljer på panelens ja och nej', () => {
   const logg = [{ datum: '2026-01-01', spy: 100, efter20: e, forslag: [{ symbol: 'A', kurs: 10, panel: { veckor: 'rimligt' } }, { symbol: 'B', kurs: 10, panel: { veckor: 'avsta' } }] }]
   assert.ok(Math.abs(A.facit(logg, 'efter20', (x) => x.panel?.veckor === 'rimligt').aktie - 20) < 1e-9)
   assert.equal(A.facit(logg, 'efter20', (x) => x.panel?.veckor !== 'rimligt').antal, 1)
+})
+
+const vantaVeckan = async () => {
+  for (let i = 0; i < 200; i++) {
+    const [, v] = await api('GET', 'veckan')
+    if (!v.pagar) return v
+    await new Promise((k) => setTimeout(k, 50))
+  }
+  throw new Error('veckans val blev aldrig klart')
+}
+
+await test('veckans val: skannern letar, panelen granskar och Veckochefen väljer', async () => {
+  yahoo.anrop = []
+  yahoo.nasdaq = []
+  const [kod, start] = await api('POST', 'veckan/kor', { igen: true })
+  assert.deepEqual([kod, typeof start.pagar.steg], [202, 'string'])
+  const v = await vantaVeckan()
+  assert.equal(v.fel, null)
+  const a = v.aktuell
+  assert.equal(a.id, V.nyVecka(Date.now()).id)
+  assert.equal(a.kalender, 'Nasdaq')
+  assert.ok(yahoo.nasdaq.length === 5 && yahoo.nasdaq.every(([, ua]) => /Chrome/.test(ua)))
+  // FINNSEJ och dubbletten sållas bort, LUGN får skälet från Veckochefen
+  assert.deepEqual(a.ai.val.map((x) => x.symbol), ['UPPAT'])
+  assert.deepEqual(a.ai.inte, [{ symbol: 'LUGN', varfor: 'Rapporten är en för stor risk.' }])
+  assert.ok(a.regler.length >= 2 && a.regler.length <= 5)
+  const lugn = a.kandidater.find((k) => k.symbol === 'LUGN')
+  assert.equal(lugn.signaler[0].id, 'rapport')
+  assert.match(lugn.signaler[0].namn, /^Rapport \w+dag efter stängning$/)
+  assert.equal(lugn.panel.veckor, 'tveksamt') // Vakten sänker alltid när rapporten är nära
+  assert.ok(!a.kandidater.some((k) => ['OKAND', 'LITEN', 'SMA', 'RAKET'].includes(k.symbol)))
+  assert.equal(a.kandidater.find((k) => k.symbol === 'UPPAT').avanza, 'https://www.avanza.se/sok.html')
+  const chef = yahoo.anrop.filter((x) => x.roll === 'Veckochefen')
+  assert.equal(chef.length, 1)
+  assert.ok(chef[0].underlag.includes('UPPAT (Stadig Uppåt Inc)') && chef[0].underlag.includes('Panelen sänkte för att: Rapporten kommer inom en vecka'))
+  assert.equal(paDisk().veckor.length, 1)
+  // Utan igen görs inget nytt val
+  const [k2, j2] = await api('POST', 'veckan/kor', {})
+  assert.deepEqual([k2, j2.id], [200, a.id])
+  assert.equal(v.byten.kop[0], 'UPPAT')
+  assert.equal(v.nasta.nummer, V.veckonummer(v.nasta.id))
+})
+
+await test('veckans val: går Nasdaq inte att nå frågas Yahoo, och utan AI väljer reglerna', async () => {
+  yahoo.nasdaqNere = true
+  await api('POST', 'veckan/kor', { igen: true })
+  let v = await vantaVeckan()
+  assert.equal(v.aktuell.kalender, 'Yahoo')
+  yahoo.nasdaqNere = false
+  delete process.env.GROQ_API_KEY
+  await api('POST', 'veckan/kor', { igen: true })
+  v = await vantaVeckan()
+  assert.equal(v.ai, false)
+  assert.equal(v.aktuell.ai.reserv, true)
+  assert.deepEqual(v.aktuell.ai.val.map((x) => x.symbol), v.aktuell.regler)
+  process.env.GROQ_API_KEY = 'test'
+  await api('POST', 'veckan/kor', { igen: true })
+  await vantaVeckan()
+})
+
+await test('veckans val: när låtsasköpet är gjort går valet inte att göra om', async () => {
+  const v = lager.veckor.at(-1)
+  v.index.kop = { d: v.kopDag, kurs: 100 }
+  const [kod, j] = await api('POST', 'veckan/kor', { igen: true })
+  assert.deepEqual([kod, /redan gjorda/.test(j.error)], [409, true])
+  delete v.index.kop
+})
+
+await test('timern gör veckans val måndag till onsdag från klockan 7 i New York, en gång', async () => {
+  const sparat = lager.veckor.splice(0)
+  await W.veckoTick(tid('2027-01-04T11:50:00Z')) // måndag 6:50
+  await W.veckoTick(tid('2027-01-07T15:00:00Z')) // torsdag
+  await W.veckoTick(tid('2027-01-09T15:00:00Z')) // lördag
+  assert.equal(lager.veckor.length, 0)
+  await W.veckoTick(tid('2027-01-04T12:05:00Z')) // måndag 7:05
+  assert.deepEqual(lager.veckor.map((v) => [v.id, v.kopDag]), [['2027-01-04', '2027-01-04']])
+  const forsta = lager.veckor[0].skapad
+  await W.veckoTick(tid('2027-01-05T13:05:00Z'))
+  assert.equal(lager.veckor.length, 1)
+  assert.equal(lager.veckor[0].skapad, forsta)
+  lager.veckor.splice(0, lager.veckor.length, ...sparat)
+})
+
+await test('veckans facit: veckor stängs, Efteranalysen skriver lärdomar och n8n får texten', async () => {
+  const idag = V.newYork(Date.now()).datum
+  const m = V.plusDagar(V.mandagen(idag), -21)
+  const [v1, v2] = tvaVeckor()
+  Object.assign(v1, { id: m, kopDag: m, nummer: V.veckonummer(m) })
+  Object.assign(v2, { id: V.plusDagar(m, 7), kopDag: V.plusDagar(m, 7), nummer: V.veckonummer(V.plusDagar(m, 7)) })
+  lager.veckor.unshift(v1, v2)
+  yahoo.anrop = []
+  await W.uppdateraVeckor(Date.now())
+  assert.ok(v1.stangd && v2.stangd)
+  assert.deepEqual(v1.resultat.ai.rader.map((x) => x.avgift), [0.5, 1]) // UPPAT behölls till veckan efter
+  assert.deepEqual(v2.resultat.ai.rader.map((x) => x.avgift), [0.5])
+  assert.equal(v1.efteranalys, undefined) // bara den senaste veckan analyseras
+  assert.equal(v2.efteranalys.text, 'AI:n slog index den här veckan, mest tack vare en aktie.')
+  const analys = yahoo.anrop.find((x) => x.roll === 'Efteranalysen')
+  assert.ok(analys.underlag.includes('AI:n valde:\n- UPPAT (stark trend)') && analys.underlag.includes('Gamla lärdomar:\n- inga än'), analys.underlag)
+  assert.equal(lager.lardomar[0].text, 'Aktier med stark trend höll bättre än de som fallit.')
+  // En gång räcker
+  yahoo.anrop = []
+  await W.uppdateraVeckor(Date.now())
+  assert.equal(yahoo.anrop.length, 0)
+
+  const [, v] = await api('GET', 'veckan')
+  assert.deepEqual(v.facit.map((x) => x.id), [v2.id, v1.id])
+  assert.equal(v.totalt.veckor, 2)
+  assert.equal(v.signaler.find((s) => s.id === 'trend').antal, 4)
+  assert.equal(v.analys.text, v2.efteranalys.text)
+  assert.equal(v.lardomar.length, 1)
+  assert.deepEqual((await api('DELETE', `veckan/lardom/${v.lardomar[0].id}`))[0], 200)
+  assert.deepEqual((await api('DELETE', `veckan/lardom/${v.lardomar[0].id}`))[0], 404)
+  assert.equal(paDisk().lardomar.length, 0)
+
+  // n8n: bara den dag köpet görs
+  const aktuell = lager.veckor.at(-1)
+  const kopDag = aktuell.kopDag
+  aktuell.kopDag = V.plusDagar(idag, 1)
+  let [, d] = await api('GET', 'veckan/discord')
+  assert.deepEqual(d, { skicka: false, meddelanden: [] })
+  aktuell.kopDag = idag
+  ;[, d] = await api('GET', 'veckan/discord')
+  const t = d.meddelanden.join('\n')
+  assert.equal(d.skicka, true)
+  assert.ok(t.includes(`vecka ${aktuell.nummer}`) && t.includes('köper vid öppning idag') && t.includes('**[UPPAT](<https://www.avanza.se/sok.html>)**') && t.includes('(2 veckor)'), t)
+  aktuell.kopDag = kopDag
+  lager.veckor.splice(0, 2)
 })
 
 await test('om Yahoo är nere finns köpen kvar', async () => {

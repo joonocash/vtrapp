@@ -6,8 +6,12 @@ import {
 import { lager, spara } from '../aktier/lager.js';
 import { EGEN_LISTA, hamtaChart, hamtaFlera, hamtaLista, hamtaNyheter } from '../aktier/yahoo.js';
 import { aiPa } from '../aktier/ai.js';
-import { granskaAktie } from '../aktier/granska.js';
 import { slutsats } from '../aktier/panel.js';
+import { fel_, jobb, panel, panelKort } from '../aktier/ko.js';
+import {
+  AVGIFT, byten, hittills, newYork, nyVecka, plusDagar, SIGNALER, signalStatistik, totalt, veckanDiscord, veckonummer,
+} from '../aktier/veckoregler.js';
+import { korVeckan, vantaPaVeckan, veckanFel, veckanPagar, visaKandidat } from '../aktier/veckan.js';
 import { byggDiscord } from '../aktier/discord.js';
 
 // Aktier-fliken. Läser kurser från Yahoo och sparar vad du säger att du köpt.
@@ -27,6 +31,10 @@ import { byggDiscord } from '../aktier/discord.js';
 //   GET    /panel/:symbol    hur långt panelen kommit, och vad den kom fram till
 //   GET    /facit            sålda aktier och hur förslagen gått mot S&P 500
 //   GET    /discord          färdig text till n8n
+//   GET    /veckan           veckans aktier, facit och lärdomar
+//   POST   /veckan/kor       { igen? }  gör veckans val nu
+//   DELETE /veckan/lardom/:id
+//   GET    /veckan/discord   färdig text till n8n, bara den dag veckans köp görs
 
 const router = express.Router();
 const INDEX = 'SPY'; // fond som följer S&P 500
@@ -258,48 +266,6 @@ const skannatEfter = (spy) => Boolean(skanning.data && spy?.session && skanning.
 
 // ---------- AI-panelen ----------
 
-const jobb = new Map(); // symbol -> { start, steg, lofte } medan panelen jobbar
-const fel_ = new Map(); // symbol -> senaste felet, tills någon försöker igen
-let panelKo = Promise.resolve(); // en aktie i taget, annars räcker inte Groqs gratiskvot
-const FARSK_MS = 30 * 60_000;
-
-async function granska(symbol, steg) {
-  const { resultat: resultat_ } = await granskaAktie(symbol, (id, rapport) => { steg[id] = rapport; });
-  lager.panel[symbol] = resultat_;
-  // Spara de 60 senaste
-  const gamla = Object.values(lager.panel).sort((a, b) => b.tid - a.tid).slice(60);
-  for (const g of gamla) delete lager.panel[g.symbol];
-  spara();
-  return resultat_;
-}
-
-// Ger löftet om ett resultat. Återanvänder ett pågående jobb och ett färskt svar.
-function panel(symbol, { igen = false, nyareAn = Date.now() - FARSK_MS } = {}) {
-  if (jobb.has(symbol)) return jobb.get(symbol).lofte;
-  if (!igen && lager.panel[symbol]?.tid >= nyareAn) return Promise.resolve(lager.panel[symbol]);
-  const steg = {};
-  fel_.delete(symbol);
-  const lofte = panelKo.then(() => granska(symbol, steg))
-    .catch((err) => {
-      console.warn(`[aktier] panelen för ${symbol}:`, err.message);
-      fel_.set(symbol, err.message);
-      throw err;
-    })
-    .finally(() => jobb.delete(symbol));
-  panelKo = lofte.catch(() => {});
-  jobb.set(symbol, { start: Date.now(), steg, lofte });
-  lofte.catch(() => {}); // felet visas via GET, det ska inte krascha servern
-  return lofte;
-}
-
-// Det som får plats på ett kort och i Discord.
-function panelKort(symbol) {
-  const p = lager.panel[symbol];
-  if (!p || Date.now() - p.tid > 3 * 86_400_000) return null; // äldre än tre dagar säger inget
-  // Var varningen kom ifrån: "varning i rapporten" eller "varning i nyheterna"
-  return { bast: slutsats(p), tid: p.tid, varning: p.rapport?.citat ? 'rapporten' : p.varning ? 'nyheterna' : null };
-}
-
 router.get('/panel/:symbol', asynk(async (req, res) => {
   const symbol = lasSymboler(req.params.symbol)[0];
   if (!symbol) return fel(res, 400, 'Okänd ticker');
@@ -480,6 +446,97 @@ router.get('/discord', asynk(async (req, res) => {
   });
   // Stängt idag (helgdag i USA): n8n ska vara tyst. Vet vi inte, skicka hellre än att tiga.
   res.json({ skicka: o.marknad ? o.marknad.handelsdag : true, dag, meddelanden });
+}));
+
+// ---------- Veckans aktier ----------
+
+router.get('/veckan', asynk(async (req, res) => {
+  const { veckor } = lager;
+  const aktuell = veckor.at(-1) || null;
+  const forra = aktuell ? veckor.find((v) => v.id === plusDagar(aktuell.id, -7)) || null : null;
+  const agda = new Set(lager.innehav.map((x) => x.symbol));
+  // Hur veckor som inte är slut har gått hittills
+  const oppna = [aktuell, forra].filter((v) => v?.index.kop && !v.stangd);
+  const charts = oppna.length ? await hamtaFlera([...new Set(oppna.flatMap((v) => [INDEX, ...v.kandidater.map((k) => k.symbol)]))], { ttl: 5 * 60_000 }) : new Map();
+  const stat = signalStatistik(veckor);
+  const visa = (v) => v && {
+    id: v.id,
+    nummer: v.nummer,
+    kopDag: v.kopDag,
+    saljDag: plusDagar(v.id, 7),
+    skapad: v.skapad,
+    kalender: v.kalender,
+    ai: v.ai,
+    regler: v.regler,
+    kopt: v.index.kop?.d || null,
+    salt: v.index.salj?.d || null,
+    stangd: v.stangd || null,
+    resultat: v.resultat || null,
+    efteranalys: v.efteranalys || null,
+    hittills: v.index.kop && !v.stangd ? hittills(v, charts) : null,
+    kandidater: v.kandidater.map((k) => visaKandidat(k, agda)),
+  };
+  res.json({
+    ai: aiPa(),
+    pagar: veckanPagar(),
+    fel: veckanFel(),
+    nasta: (({ id, kopDag }) => ({ id, kopDag, nummer: veckonummer(id) }))(nyVecka(Date.now())), // vilken vecka knappen gör ett val för
+    aktuell: visa(aktuell),
+    forra: visa(forra),
+    byten: aktuell ? byten(aktuell, forra) : null,
+    facit: veckor.filter((v) => v.stangd).reverse().map((v) => ({
+      id: v.id, nummer: v.nummer, kopt: v.index.kop.d, salt: v.index.salj.d, val: v.ai.val.map((x) => x.symbol), reserv: Boolean(v.ai.reserv),
+      ai: v.resultat.ai.netto, regler: v.resultat.regler.netto, index: v.resultat.index,
+    })),
+    totalt: totalt(veckor),
+    signaler: Object.entries(SIGNALER).map(([id, s]) => ({ id, namn: s.namn, ...stat.rader[id], mogen: stat.mogen(id) })),
+    alla: stat.rader.alla,
+    lardomar: lager.lardomar,
+    analys: (() => {
+      const v = veckor.filter((x) => x.stangd && x.efteranalys).at(-1);
+      return v ? { nummer: v.nummer, ...v.efteranalys } : null;
+    })(),
+    avgift: AVGIFT,
+  });
+}));
+
+router.post('/veckan/kor', (req, res) => {
+  const lofte = korVeckan({ igen: req.body?.igen === true });
+  lofte.catch(() => {}); // fel efter starten visas via GET
+  const pagar = veckanPagar();
+  if (pagar) return res.status(202).json({ pagar });
+  return lofte.then((v) => res.json({ id: v.id }), (err) => fel(res, err.status || 500, err.message));
+});
+
+router.delete('/veckan/lardom/:id', (req, res) => {
+  const i = lager.lardomar.findIndex((l) => l.id === req.params.id);
+  if (i < 0) return fel(res, 404, 'Lärdomen finns inte');
+  lager.lardomar.splice(i, 1);
+  spara();
+  return res.json({ ok: true });
+});
+
+// n8n frågar varje vardag. Bara den dag veckans köp görs blir det ett meddelande.
+router.get('/veckan/discord', asynk(async (req, res) => {
+  if (veckanPagar()) await Promise.race([vantaPaVeckan(), sov(45_000)]);
+  const idag = newYork(Date.now()).datum;
+  const vecka = lager.veckor.find((v) => v.kopDag === idag);
+  if (!vecka) {
+    const pagar = veckanPagar();
+    // Valet görs fortfarande: säg det hellre än att vara tyst
+    if (pagar && nyVecka(pagar.start).kopDag === idag) {
+      return res.json({ skicka: true, meddelanden: ['⏳ **Veckans aktier** är inte klara än. Titta i fliken Veckan på sajten om en stund.'] });
+    }
+    return res.json({ skicka: false, meddelanden: [] });
+  }
+  const forra = lager.veckor.find((v) => v.id === plusDagar(vecka.id, -7));
+  const forraHittills = forra?.index.kop && !forra.stangd
+    ? hittills(forra, await hamtaFlera([INDEX, ...forra.kandidater.map((k) => k.symbol)], { ttl: 5 * 60_000 }))
+    : null;
+  const meddelanden = veckanDiscord({
+    vecka, forra, forraHittills, summa: totalt(lager.veckor), lank: (k) => avanzaFalt(k.symbol, lager.avanza, k.namn).avanza,
+  });
+  return res.json({ skicka: true, vecka: vecka.nummer, meddelanden });
 }));
 
 export default router;

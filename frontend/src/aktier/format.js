@@ -22,3 +22,13 @@ export const dag = (ms) =>
   new Date(ms).toLocaleDateString('sv-SE', { day: 'numeric', month: 'short', year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
 
 export const klocka = (ms) => new Date(ms).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
+
+const VECKODAGAR = ['söndag', 'måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag'];
+const MANADER = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
+
+// "2026-12-28" -> "måndag 28 dec" (eller "28 dec" utan veckodag)
+export function datum(d, medVeckodag = true) {
+  if (!d) return '–';
+  const t = new Date(`${d}T12:00:00Z`);
+  return `${medVeckodag ? `${VECKODAGAR[t.getUTCDay()]} ` : ''}${t.getUTCDate()} ${MANADER[t.getUTCMonth()]}`;
+}
