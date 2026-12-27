@@ -12,7 +12,7 @@ import * as P from '../../backend/src/aktier/panel.js'
 import { glomVila } from '../../backend/src/aktier/ai.js'
 import { hittaOverlevnad, rensaHtml, senasteRapport } from '../../backend/src/aktier/sec.js'
 import * as V from '../../backend/src/aktier/veckoregler.js'
-import { chart, handelsdagar, kvartal, startaYahoo, BOLAG } from './aktier-yahoo.mjs'
+import { chart, handelsdagar, hoppaRapporter, kvartal, startaYahoo, BOLAG } from './aktier-yahoo.mjs'
 
 let passed = 0
 const test = async (name, fn) => {
@@ -650,6 +650,72 @@ await test('veckan: kvällens Discord säger till när en av veckans aktier gåt
   assert.deepEqual(V.veckansKvall(v2, charts), [])
 })
 
+await test('Lotteri: rapportdagar från Nasdaq och hur kursen rörde sig på dem', () => {
+  assert.deepEqual(V.lasRapportdagar({ data: { earningsSurpriseTable: { rows: [{ dateReported: '1/5/2026' }, { dateReported: '10/30/2025' }, { dateReported: 'trams' }, { dateReported: '1/5/2026' }] } } }), ['2026-01-05', '2025-10-30'])
+  assert.deepEqual(V.lasRapportdagar({ data: null }), [])
+  // Kursen står still utom två hopp: +12 % dagen efter en rapport, −10 % samma dag som en annan
+  const stang = Array.from({ length: 260 }, () => 50)
+  const c0 = egen(stang, stang.map(() => 1e6))
+  const dag = (i) => c0.dagar[i].d
+  const hopp = stang.map((x, i) => (i >= 200 ? 50 * 1.12 * (i >= 240 ? 0.9 : 1) : x))
+  const vol = stang.map((_, i) => ([200, 240].includes(i) ? 6e6 : 1e6))
+  const c = egen(hopp, vol)
+  assert.deepEqual(V.rapportRorelser(c, [dag(240), dag(199)]), [-10, 12])
+  assert.deepEqual(V.rapportRorelser(c, [dag(199)], { exakt: true }), [0]) // bara den dagen
+  assert.deepEqual(V.rapportRorelser(c, [c.kursDag, '2020-01-01', dag(199)]), [12]) // idag och före grafen räknas inte
+  // Utan Nasdaq: kvartalet slutade en månad före, dagen med störst rörelse gånger volym vinner
+  assert.deepEqual(V.uppskattaRapportdagar(c, [V.plusDagar(dag(200), -30), V.plusDagar(dag(240), -40)]), [dag(240), dag(200)])
+  assert.deepEqual(V.rapportHopp([12, -10, 4, -15]), { typisk: 11, senaste: [12, -10, 4, -15], uppskattad: false })
+  assert.equal(V.rapportHopp([12]), null)
+})
+
+await test('Lotteri: chansbollar, men aldrig sådant som rusat eller sållas bort', () => {
+  const bas = { rapport: { datum: '2027-01-07', tid: 'efter' }, hopp: { typisk: 11 }, blankat: 0.22, chock: 2.4, rorelse5: 6, borsvarde: 9e8, uteslut: null, het: false }
+  assert.deepEqual(V.lotteriSignaler(bas), ['hopp', 'blankad', 'fart'])
+  assert.equal(V.lotteriPoang(bas, ['hopp', 'blankad', 'fart']), 11 + 11 + 9.6)
+  assert.deepEqual(V.lotteriSignaler({ ...bas, het: true }), [])
+  assert.deepEqual(V.lotteriSignaler({ ...bas, uteslut: 'kostar under 2 dollar' }), [])
+  assert.deepEqual(V.lotteriSignaler({ ...bas, hopp: { typisk: 5 }, blankat: 0.1, borsvarde: 5e9 }), [])
+  assert.deepEqual(V.lotteriSignaler({ ...bas, rapport: null, blankat: 0.1, rorelse5: 30 }), []) // har redan rusat
+  assert.deepEqual(V.lotteriSignaler({ ...bas, rapport: null, blankat: 0.1, rorelse5: -3 }), [])
+  const t = V.lotteriVarfor(bas, ['hopp', 'blankad', 'fart'])
+  for (const x of ['Rapport torsdag 7 jan efter stängning, och kursen brukar röra sig ungefär 11,0\u00a0% på rapporterna', '22\u00a0% av aktierna är blankade och volymen är 2,4 gånger det normala', 'Litet bolag där volymen är 2,4 gånger det normala och kursen gått upp 6,0\u00a0% på en vecka.']) assert.ok(t.includes(x), t)
+})
+
+await test('Lotteri: säljer på −15 %, räknas för sig i facit och syns i Discord', () => {
+  const nu = tid('2026-12-18T21:10:00Z')
+  const charts = new Map(['SPY', 'UPPAT', 'LUGN', 'NERAT'].map((s) => [s, A.lasChart(chart(s, nu / 1000))]))
+  const [v1, v2] = tvaVeckor()
+  v1.lotteri = { val: [{ symbol: 'NERAT', signaler: ['blankad'], varfor: 'Hårt blankad.' }] }
+  v1.kandidater[2].lotteri = { signaler: ['blankad'], poang: 14 }
+  V.fyllPriser(v1, charts, nu)
+  assert.ok('stoppLotteri' in v1.kandidater[2] && !('stoppLotteri' in v1.kandidater[0]))
+  v1.kandidater[2].stoppLotteri = { d: '2026-12-09', kurs: v1.kandidater[2].kop.kurs * 0.85 }
+  V.forsokStanga(v1, [v1, v2], nu)
+  const l = v1.resultat.lotteri
+  assert.deepEqual([l.rader.length, l.rader[0].stoppad, l.rader[0].avgift], [1, '2026-12-09', 1])
+  assert.ok(Math.abs(l.rader[0].brutto + 15) < 1e-9)
+  assert.equal(v1.resultat.aiStopp.rader.length, 2) // AI:ns stop påverkas inte
+  // Lotteriets total räknas bara på veckor som haft Lotteri
+  const gammal = { stangd: 1, resultat: { ai: { netto: 1 }, regler: { netto: 1 }, index: 2 } }
+  const t = V.totalt([gammal, v1])
+  assert.equal(t.lotteri.veckor, 1)
+  assert.ok(Math.abs(t.lotteri.total - l.netto) < 1e-9 && Math.abs(t.lotteri.index - v1.resultat.index) < 1e-9)
+  // Chansbollar som bara är med i Lotteri räknas inte i signalernas facit
+  const enbart = { symbol: 'X', signaler: [], kop: { d: '1', kurs: 1 }, salj: { d: '2', kurs: 9 } }
+  const st = V.signalStatistik([{ ...v1, kandidater: [...v1.kandidater, enbart] }])
+  assert.equal(st.rader.alla.antal, 3)
+  // Discord: veckans chansbollar, förra veckans som säljs och totalen
+  v2.lotteri = { val: [{ symbol: 'LUGN', signaler: ['hopp'], varfor: 'Rapport på torsdag.' }] }
+  const d = V.veckanDiscord({ vecka: v2, forra: v1, summa: V.totalt([v1, v2]), lank: () => 'https://www.avanza.se/sok.html' }).join('\n')
+  for (const x of ['**🎰 Lotteri** · små chansbollar, låtsas-stop −15 %', 'Förra veckans lotteri säljs vid öppning: **[NERAT]', '**[LUGN](<https://www.avanza.se/sok.html>)** Lugn Tillväxt · $1,00\n-# Rapport på torsdag.', 'går i snitt sämre än börsen', '\nLotteri ']) assert.ok(d.includes(x), `${x}\n${d}`)
+  // Kvällen: Lotteriet har sin egen stop-nivå
+  V.fyllPriser(v2, charts, nu)
+  v2.kandidater[1].kop.kurs *= 1.25
+  const k = V.veckansKvall(v2, charts).join('\n')
+  assert.ok(/AI [+−][\d,]+ % · Lotteri [+−]/.test(k) && k.includes('⛔ **LUGN** gick under stop-nivån (−15 % från köpet)') && k.includes('Lotteriet säljer den'), k)
+})
+
 // ---------- hela API:t ----------
 
 const yahoo = await startaYahoo()
@@ -1059,6 +1125,17 @@ await test('veckans val: skannern letar, panelen granskar och Veckochefen välje
   assert.ok(Math.abs(uppat.forhandel.procent - 6.2) < 0.01)
   assert.ok(chef[0].underlag.includes('Börsläget är grönt') && chef[0].underlag.includes('Välj högst 5 aktier') && chef[0].underlag.includes('Har redan gått +6,2 % i förhandeln'), chef[0].underlag)
   assert.ok(!a.kandidater.some((k) => ['XLK', 'XLE', '^VIX', 'SPY'].includes(k.symbol)))
+  // Lotteriet: HOPPA hoppar på rapporterna och KORT är hårt blankad. DODA är ännu mer
+  // blankad men varnar själv för konkurs hos SEC, så den sållas bort.
+  assert.deepEqual(a.lotteri.val.map((x) => [x.symbol, x.signaler]), [['KORT', ['blankad']], ['HOPPA', ['hopp']]])
+  assert.deepEqual(a.lotteri.bortvalda, [{ symbol: 'DODA', varfor: 'Bolaget skriver själv att det är osäkert om det kan leva vidare' }])
+  const hoppa = a.kandidater.find((k) => k.symbol === 'HOPPA')
+  assert.ok(Math.abs(hoppa.hopp.typisk - 12.1) < 0.6 && hoppa.hopp.senaste.length === 4 && !hoppa.hopp.uppskattad, JSON.stringify(hoppa.hopp))
+  assert.ok(!hoppa.signaler.some((s) => s.id === 'rapport')) // för litet bolag för rapportsignalen
+  assert.equal(hoppaRapporter().length, 4)
+  assert.ok(a.kandidater.find((k) => k.symbol === 'KORT').lotteri)
+  // Reglerna hoppar också över DODA
+  assert.ok(!a.regler.includes('DODA') && a.reglerBortvalda.some((x) => x.symbol === 'DODA'), JSON.stringify([a.regler, a.reglerBortvalda]))
   // Utan igen görs inget nytt val
   const [k2, j2] = await api('POST', 'veckan/kor', {})
   assert.deepEqual([k2, j2.id], [200, a.id])
@@ -1148,6 +1225,7 @@ await test('veckans facit: veckor stängs, Efteranalysen skriver lärdomar och n
   ;[, d] = await api('GET', 'veckan/discord')
   const t = d.meddelanden.join('\n')
   assert.equal(d.skicka, true)
+  assert.ok(t.includes('**🎰 Lotteri**') && t.includes('**[HOPPA](<https://www.avanza.se/sok.html>)** Hoppa Therapeutics'), t)
   assert.ok(t.includes(`vecka ${aktuell.nummer}`) && t.includes('köper vid öppning idag') && t.includes('**[UPPAT](<https://www.avanza.se/sok.html>)**') && t.includes('(2 veckor)'), t)
   aktuell.kopDag = kopDag
   lager.veckor.splice(0, 2)

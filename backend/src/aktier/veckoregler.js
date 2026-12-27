@@ -15,6 +15,9 @@ export const ANTAL_PANEL = 8; // så många granskar panelen
 export const ANTAL_VAL = 5; // högst så många köps
 export const ANTAL_SPARA = 30; // kandidater som sparas, så att signalerna kan följas upp
 export const STOPP = 8; // procent under köpet där portföljen "med stop" säljer
+export const STOPP_LOTTERI = 15; // Lotteri säljer alltid här
+export const ANTAL_LOTTERI = 3; // högst så många chansbollar i veckan
+export const STOR = 2e9; // bolag värda minst så här mycket får rapportsignalen, mindre går bara till Lotteri
 export const VIX = '^VIX'; // hur orolig börsen är
 
 // ---------- datum ----------
@@ -141,6 +144,97 @@ export function veckoSignaler(c, nuMs, rapport) {
   return { tal, bedomning, signaler, chock, rorelse5, poang: Math.round(poang * 10) / 10 };
 }
 
+// ---------- rapportrörelser ----------
+
+// "10/30/2025" -> "2025-10-30"
+const usDatum = (t) => {
+  const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(String(t || '').trim());
+  return m ? `${m[3]}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}` : null;
+};
+
+// Nasdaqs tabell över tidigare rapporter -> rapportdagar, senaste först
+export function lasRapportdagar(json) {
+  const rader = json?.data?.earningsSurpriseTable?.rows || [];
+  return [...new Set(rader.map((r) => usDatum(r?.dateReported)).filter(Boolean))].sort().reverse();
+}
+
+// Hur aktien rörde sig på rapporterna, senaste först. Vi vet inte om rapporten kom före
+// öppning eller efter stängning, så den största av rapportdagen och dagen efter räknas.
+// exakt: dagarna är redan reaktionsdagarna (uppskattade), räkna bara den dagen.
+export function rapportRorelser(c, dagar, { exakt = false, max = 4 } = {}) {
+  const d = c?.dagar || [];
+  const ut = [];
+  for (const datum of dagar) {
+    if (ut.length >= max) break;
+    const i = d.findIndex((x) => x.d >= datum);
+    if (i < 1 || d[i].d >= c.kursDag) continue;
+    const a = (d[i].c / d[i - 1].c - 1) * 100;
+    const b = !exakt && d[i + 1] && d[i + 1].d < c.kursDag ? (d[i + 1].c / d[i].c - 1) * 100 : null;
+    ut.push(Math.round((b != null && Math.abs(b) > Math.abs(a) ? b : a) * 10) / 10);
+  }
+  return ut;
+}
+
+// Utan Nasdaq: Yahoo vet när kvartalen slutade. Rapporten kommer oftast två till tio veckor
+// senare, så ta dagen med störst rörelse gånger volym i det fönstret.
+export function uppskattaRapportdagar(c, kvartalsslut) {
+  const d = c?.dagar || [];
+  const normal = median(d.map((x) => x.v).filter((v) => v > 0)) || 1;
+  return kvartalsslut.flatMap((q) => {
+    const fran = plusDagar(q, 10);
+    const till = plusDagar(q, 75);
+    let bast = null;
+    for (let i = 1; i < d.length; i++) {
+      if (d[i].d < fran || d[i].d > till) continue;
+      const v = Math.abs(d[i].c / d[i - 1].c - 1) * (d[i].v / normal);
+      if (!bast || v > bast.v) bast = { d: d[i].d, v };
+    }
+    return bast ? [bast.d] : [];
+  }).sort().reverse();
+}
+
+// Typisk rörelse: mitten av de senaste rapporternas rörelser, utan tecken
+export function rapportHopp(rorelser, uppskattad = false) {
+  if (rorelser.length < 2) return null;
+  return { typisk: Math.round(median(rorelser.map(Math.abs)) * 10) / 10, senaste: rorelser, uppskattad };
+}
+
+// ---------- Lotteri ----------
+
+export const LOTTERI = {
+  hopp: 'Stora hopp på rapporterna',
+  blankad: 'Mycket blankad och volymen ökar',
+  fart: 'Litet bolag som fått fart',
+};
+
+// Chansbollar: aktier som kan röra sig mycket åt båda hållen. Aldrig sådant som redan rusat,
+// för det brukar gå sämst, och aldrig sådant som reglerna sållar bort.
+export function lotteriSignaler({ rapport, hopp, blankat, chock, rorelse5, borsvarde, uteslut, het }) {
+  if (uteslut || het) return [];
+  const s = [];
+  if (rapport && hopp?.typisk >= 8) s.push('hopp');
+  if (blankat >= 0.15 && chock >= 1.5) s.push('blankad');
+  if (borsvarde != null && borsvarde < STOR && chock >= 2 && rorelse5 > 0 && rorelse5 <= 20) s.push('fart');
+  return s;
+}
+
+export function lotteriPoang(x, signaler) {
+  let p = 0;
+  if (signaler.includes('hopp')) p += x.hopp.typisk;
+  if (signaler.includes('blankad')) p += (x.blankat * 100) / 2;
+  if (signaler.includes('fart')) p += x.chock * 4;
+  return Math.round(p * 10) / 10;
+}
+
+// Varför den är med, i ord
+export function lotteriVarfor(x, signaler) {
+  const delar = [];
+  if (signaler.includes('hopp')) delar.push(`Rapport ${dagText(x.rapport.datum)}${x.rapport.tid === 'efter' ? ' efter stängning' : x.rapport.tid === 'fore' ? ' före öppning' : ''}, och kursen brukar röra sig ungefär ${sv(x.hopp.typisk)}\u00a0% på rapporterna`);
+  if (signaler.includes('blankad')) delar.push(`${sv(x.blankat * 100, 0)}\u00a0% av aktierna är blankade och volymen är ${sv(x.chock)} gånger det normala`);
+  if (signaler.includes('fart')) delar.push(`Litet bolag där volymen är ${sv(x.chock)} gånger det normala och kursen gått upp ${sv(x.rorelse5)}\u00a0% på en vecka`);
+  return `${delar.join('. ')}.`;
+}
+
 // ---------- börsläget och branschen ----------
 
 export const LAGE = {
@@ -227,6 +321,7 @@ export function fyllPriser(vecka, charts, nuMs) {
       if (salj && salj.d > k.kop.d) {
         k.salj = salj;
         k.stopp = stoppUtfall(c, k.kop, salj.d); // null = gick aldrig under stop-nivån
+        if (k.lotteri) k.stoppLotteri = stoppUtfall(c, k.kop, salj.d, STOPP_LOTTERI);
         andrat = true;
       }
     }
@@ -239,22 +334,26 @@ export const procent = (k) => (k?.kop && k?.salj ? (k.salj.kurs / k.kop.kurs - 1
 // En portfölj med lika mycket i varje aktie. Avgiften dras vid köp och sälj, utom för
 // aktier som fanns med veckan innan (inget köp) eller veckan efter (ingen försäljning).
 // medStopp: säljs på stop-nivån om den nåddes, och då betalas alltid säljavgiften.
+// true = −8 %, 'stoppLotteri' = Lotteris −15 %.
 export function portfolj(vecka, lista, forraLista = [], nastaLista = [], medStopp = false) {
+  const falt = medStopp === true ? 'stopp' : medStopp || null;
   const rader = lista.map((symbol) => {
     const k = vecka.kandidater.find((x) => x.symbol === symbol);
     if (procent(k) == null) return { symbol, saknas: true };
-    const stoppad = Boolean(medStopp && k.stopp);
-    const brutto = ((stoppad ? k.stopp : k.salj).kurs / k.kop.kurs - 1) * 100;
+    const stoppad = Boolean(falt && k[falt]);
+    const brutto = ((stoppad ? k[falt] : k.salj).kurs / k.kop.kurs - 1) * 100;
     const kop = forraLista.includes(symbol) ? 0 : AVGIFT;
     const salj = !stoppad && nastaLista.includes(symbol) ? 0 : AVGIFT;
     const netto = ((1 + brutto / 100) * (1 - salj / 100) / (1 + kop / 100) - 1) * 100;
-    return { symbol, brutto, netto, avgift: kop + salj, ...(stoppad && { stoppad: k.stopp.d }) };
+    return { symbol, brutto, netto, avgift: kop + salj, ...(stoppad && { stoppad: k[falt].d }) };
   }).filter((r) => !r.saknas);
   // Inga aktier = pengarna står kvar, 0 %
   return { brutto: medel(rader.map((r) => r.brutto)) ?? 0, netto: medel(rader.map((r) => r.netto)) ?? 0, rader };
 }
 
 export const aiLista = (v) => (v?.ai?.val || []).map((x) => x.symbol);
+export const lotteriLista = (v) => (v?.lotteri?.val || []).map((x) => x.symbol);
+const stoppade = (v, lista, falt) => lista.filter((s) => !v.kandidater.find((k) => k.symbol === s)?.[falt]);
 
 // Hänger veckorna ihop, så att sälj ena veckan och köp nästa sker på samma kurs?
 const sammaDag = (a, b) => Boolean(a?.index?.salj && b?.index?.kop && a.index.salj.d === b.index.kop.d);
@@ -265,7 +364,8 @@ export function veckansResultat(vecka, forra, nasta) {
   return {
     ai: portfolj(vecka, aiLista(vecka), aiLista(f), aiLista(n)),
     // En aktie som stoppades förra veckan måste köpas igen
-    aiStopp: portfolj(vecka, aiLista(vecka), aiLista(f).filter((s) => !f.kandidater.find((k) => k.symbol === s)?.stopp), aiLista(n), true),
+    aiStopp: portfolj(vecka, aiLista(vecka), f ? stoppade(f, aiLista(f), 'stopp') : [], aiLista(n), true),
+    ...(vecka.lotteri && { lotteri: portfolj(vecka, lotteriLista(vecka), f ? stoppade(f, lotteriLista(f), 'stoppLotteri') : [], lotteriLista(n), 'stoppLotteri') }),
     regler: portfolj(vecka, vecka.regler || [], f?.regler || [], n?.regler || []),
     index: procent(vecka.index),
   };
@@ -315,6 +415,16 @@ export function totalt(veckor) {
     aiSlog: stangda.filter((v) => v.resultat.ai.netto > v.resultat.index).length,
     aiStoppSlog: stangda.filter((v) => stopp(v) > v.resultat.index).length,
     reglerSlog: stangda.filter((v) => v.resultat.regler.netto > v.resultat.index).length,
+    lotteri: (() => {
+      const med = stangda.filter((v) => v.resultat.lotteri);
+      const ihopL = (f) => (med.reduce((s, v) => s * (1 + f(v) / 100), 1) - 1) * 100;
+      return {
+        veckor: med.length,
+        total: ihopL((v) => v.resultat.lotteri.netto),
+        index: ihopL((v) => v.resultat.index),
+        slog: med.filter((v) => v.resultat.lotteri.netto > v.resultat.index).length,
+      };
+    })(),
     slump: {
       aiIndex: slumpMatare(ai, stangda.map((v) => v.resultat.index)),
       aiRegler: slumpMatare(ai, stangda.map((v) => v.resultat.regler.netto)),
@@ -333,7 +443,7 @@ export function signalStatistik(veckor) {
     antalVeckor += 1;
     for (const k of v.kandidater) {
       const r = procent(k);
-      if (r == null) continue;
+      if (r == null || !k.signaler.length) continue; // chansbollar som bara är med i Lotteri räknas inte
       ut.alla.push(r - idx);
       for (const s of k.signaler) ut[s]?.push(r - idx);
     }
@@ -435,6 +545,7 @@ export function chefUnderlag({ id, kopDag, granskade, agda, lardomar, statistik,
     `Signaler: ${signalText(k)}`,
     `Senaste veckan: ${pctAi(k.rorelse5)}.${k.chock != null ? ` Volymen de senaste fem dagarna: ${sv(k.chock)} gånger det normala.` : ''}`,
     k.bransch && `Branschen (${k.bransch.namn.toLowerCase()}): ${pctAi(k.bransch.mot)} mot S&P 500 senaste månaden.`,
+    k.hopp && `På de senaste rapporterna rörde sig kursen ${k.hopp.senaste.map(pctAi).join(', ')}${k.hopp.uppskattad ? ' (dagarna är uppskattade)' : ''}.`,
     forhandelText(k.forhandel),
     `Panelen om några veckor: ${k.panel.veckor}. ${k.panel.text}`,
     k.panel.emot && `Skeptikern: ${k.panel.emot}`,
@@ -485,6 +596,7 @@ export function analysUnderlag(vecka, statistik, lardomar) {
   return [
     `Vecka ${vecka.nummer}: köp vid öppning ${dagText(vecka.index.kop.d)}, sälj vid öppning ${dagText(vecka.index.salj.d)}.`,
     `S&P 500: ${pctAi(r.index)}. AI:ns val efter avgifter: ${pctAi(r.ai.netto)}. Samma val med stop vid -${STOPP} %: ${pctAi((r.aiStopp ?? r.ai).netto)}. Reglernas bästa efter avgifter: ${pctAi(r.regler.netto)}.`,
+    r.lotteri ? `Lotteri (chansbollar med stop vid -${STOPP_LOTTERI} %) efter avgifter: ${pctAi(r.lotteri.netto)}, ${r.lotteri.rader.map((x) => `${x.symbol} ${pctAi(x.brutto)}`).join(', ') || 'inga köp'}.` : '',
     vecka.borslage ? `Börsläget när valet gjordes: ${LAGE[vecka.borslage.lage].namn.toLowerCase()} (${vecka.borslage.skal.join(', ')}).` : '',
     vecka.ai.reserv ? 'AI:n kunde inte välja den här veckan, så reglerna valde åt den.' : '',
     `AI:n valde:\n${valda.join('\n') || '- inga aktier'}`,
@@ -515,7 +627,8 @@ export function hittills(vecka, charts) {
   };
   const ai = aiLista(vecka).map((s) => r(s, vecka.kandidater.find((k) => k.symbol === s)?.kop)).filter((x) => x != null);
   const regler = (vecka.regler || []).map((s) => r(s, vecka.kandidater.find((k) => k.symbol === s)?.kop)).filter((x) => x != null);
-  return { ai: medel(ai) ?? 0, regler: medel(regler) ?? 0, index: r(INDEX, vecka.index.kop) };
+  const lotteri = lotteriLista(vecka).map((s) => r(s, vecka.kandidater.find((k) => k.symbol === s)?.kop)).filter((x) => x != null);
+  return { ai: medel(ai) ?? 0, regler: medel(regler) ?? 0, lotteri: vecka.lotteri ? medel(lotteri) ?? 0 : null, index: r(INDEX, vecka.index.kop) };
 }
 
 const pct = (x) => (x == null ? '–' : `${x > 0 ? '+' : x < 0 ? '−' : ''}${sv(Math.abs(x))} %`);
@@ -543,16 +656,29 @@ export function veckanDiscord({ vecka, forra, forraHittills, summa, lank, forhan
     const rader = [`${aktie(s)} · $${sv(k.kurs, 2)} · ${signalText(k)}`];
     if (v.varfor) rader.push(`-# Varför: ${utanPing(v.varfor)}`);
     if (v.risk) rader.push(`-# Risk: ${utanPing(v.risk)}`);
+    if (k.hopp) rader.push(`-# Brukar röra sig ungefär ${sv(k.hopp.typisk)} % på rapporterna.`);
     const f = forhandelText(forhandel[s] || k.forhandel);
     if (f) rader.push(`-# ${f}`);
     block.push(rader.join('\n'));
+  }
+  const lotto = lotteriLista(vecka);
+  const lottoSalj = lotteriLista(forra).filter((s) => !lotto.includes(s));
+  if (lotto.length || lottoSalj.length) {
+    block.push(`**🎰 Lotteri** · små chansbollar, låtsas-stop −${STOPP_LOTTERI} %`);
+    if (lottoSalj.length) block.push(`Förra veckans lotteri säljs vid öppning: ${lottoSalj.map(aktie).join(' · ')}`);
+    for (const x of vecka.lotteri?.val || []) {
+      const k = namn(x.symbol);
+      const f = forhandelText(forhandel[x.symbol] || k.forhandel);
+      block.push(`${aktie(x.symbol)} · $${sv(k.kurs, 2)}\n-# ${x.varfor}${f ? `\n-# ${f}` : ''}`);
+    }
+    if (lotto.length) block.push('-# Sådana här aktier går i snitt sämre än börsen. Satsa lite, om alls.');
   }
   if (vecka.ai.reserv) block.push('-# AI:n kunde inte välja den här veckan, så reglerna valde.');
   if (forraHittills && forraHittills.index != null) {
     block.push(`**📈 Förra veckan, till senaste stängningen**\nAI ${pct(forraHittills.ai)} · reglerna ${pct(forraHittills.regler)} · S&P 500 ${pct(forraHittills.index)}\n-# Före avgifter. Slutresultatet räknas på dagens öppningskurs.`);
   }
   if (summa.veckor) {
-    block.push(`**🏁 Sedan start, efter avgifter** (${summa.veckor} ${summa.veckor === 1 ? 'vecka' : 'veckor'})\nAI ${pct(summa.ai)} · AI med stop ${pct(summa.aiStopp)} · reglerna ${pct(summa.regler)} · S&P 500 ${pct(summa.index)}\n-# ${summa.slump.aiIndex.text}.`);
+    block.push(`**🏁 Sedan start, efter avgifter** (${summa.veckor} ${summa.veckor === 1 ? 'vecka' : 'veckor'})\nAI ${pct(summa.ai)} · AI med stop ${pct(summa.aiStopp)} · reglerna ${pct(summa.regler)} · S&P 500 ${pct(summa.index)}${summa.lotteri?.veckor ? `\nLotteri ${pct(summa.lotteri.total)} på ${summa.lotteri.veckor} ${summa.lotteri.veckor === 1 ? 'vecka' : 'veckor'} (S&P 500 ${pct(summa.lotteri.index)} samma veckor)` : ''}\n-# ${summa.slump.aiIndex.text}.`);
   }
   block.push('-# Ingen garanti. Köp bara för pengar du har råd att förlora.');
   return delaUpp(block);
@@ -563,11 +689,14 @@ export function veckansKvall(vecka, charts) {
   if (!vecka?.index.kop || vecka.stangd) return [];
   const h = hittills(vecka, charts);
   if (h.index == null) return [];
-  const ut = [`**📅 Veckans aktier, vecka ${vecka.nummer}** · AI ${pct(h.ai)} · S&P 500 ${pct(h.index)}\n-# Sedan köpet ${dagText(vecka.index.kop.d)}, före avgifter.`];
-  for (const s of aiLista(vecka)) {
-    const k = vecka.kandidater.find((x) => x.symbol === s);
-    const u = stoppUtfall(charts.get(s), k?.kop);
-    if (u) ut.push(`⛔ **${s}** gick under stop-nivån (−${STOPP} % från köpet) ${u.d === newYork(Date.now()).datum ? 'idag' : dagText(u.d)}. Portföljen med stop säljer den på $${sv(u.kurs, 2)}.`);
+  const ut = [`**📅 Veckans aktier, vecka ${vecka.nummer}** · AI ${pct(h.ai)}${h.lotteri != null ? ` · Lotteri ${pct(h.lotteri)}` : ''} · S&P 500 ${pct(h.index)}\n-# Sedan köpet ${dagText(vecka.index.kop.d)}, före avgifter.`];
+  const idag = newYork(Date.now()).datum;
+  for (const [lista, niva, vem] of [[aiLista(vecka), STOPP, 'Portföljen med stop'], [lotteriLista(vecka), STOPP_LOTTERI, 'Lotteriet']]) {
+    for (const s of lista) {
+      const k = vecka.kandidater.find((x) => x.symbol === s);
+      const u = stoppUtfall(charts.get(s), k?.kop, null, niva);
+      if (u) ut.push(`⛔ **${s}** gick under stop-nivån (−${niva} % från köpet) ${u.d === idag ? 'idag' : dagText(u.d)}. ${vem} säljer den på $${sv(u.kurs, 2)}.`);
+    }
   }
   return ut;
 }

@@ -9,7 +9,7 @@ import { aiPa } from '../aktier/ai.js';
 import { slutsats } from '../aktier/panel.js';
 import { fel_, jobb, panel, panelKort } from '../aktier/ko.js';
 import {
-  aiLista, AVGIFT, byten, hittills, newYork, nyVecka, plusDagar, SIGNALER, signalStatistik, STOPP, totalt, veckanDiscord, veckansKvall, veckonummer,
+  aiLista, AVGIFT, lotteriLista, STOPP_LOTTERI, byten, hittills, newYork, nyVecka, plusDagar, SIGNALER, signalStatistik, STOPP, totalt, veckanDiscord, veckansKvall, veckonummer,
 } from '../aktier/veckoregler.js';
 import { korVeckan, vantaPaVeckan, veckanFel, veckanPagar, visaKandidat } from '../aktier/veckan.js';
 import { byggDiscord } from '../aktier/discord.js';
@@ -435,9 +435,9 @@ router.get('/discord', asynk(async (req, res) => {
     ]);
   }
   // Veckans aktier: hur det gått hittills, och vilka som gått under stop-nivån
-  const veckan = lager.veckor.filter((v) => v.index.kop && !v.stangd && aiLista(v).length).at(-1);
+  const veckan = lager.veckor.filter((v) => v.index.kop && !v.stangd && (aiLista(v).length || lotteriLista(v).length)).at(-1);
   const slut = veckan
-    ? veckansKvall(veckan, await hamtaFlera([INDEX, ...aiLista(veckan)], { ttl: 5 * 60_000 }))
+    ? veckansKvall(veckan, await hamtaFlera([INDEX, ...aiLista(veckan), ...lotteriLista(veckan)], { ttl: 5 * 60_000 }))
     : [];
   const meddelanden = byggDiscord({
     dag,
@@ -474,6 +474,7 @@ router.get('/veckan', asynk(async (req, res) => {
     kalender: v.kalender,
     ai: v.ai,
     regler: v.regler,
+    reglerBortvalda: v.reglerBortvalda || [],
     kopt: v.index.kop?.d || null,
     salt: v.index.salj?.d || null,
     stangd: v.stangd || null,
@@ -482,6 +483,7 @@ router.get('/veckan', asynk(async (req, res) => {
     hittills: v.index.kop && !v.stangd ? hittills(v, charts) : null,
     kandidater: v.kandidater.map((k) => visaKandidat(k, agda, v.stangd ? null : charts)),
     borslage: v.borslage || null,
+    lotteri: v.lotteri || null,
   };
   res.json({
     ai: aiPa(),
@@ -493,7 +495,7 @@ router.get('/veckan', asynk(async (req, res) => {
     byten: aktuell ? byten(aktuell, forra) : null,
     facit: veckor.filter((v) => v.stangd).reverse().map((v) => ({
       id: v.id, nummer: v.nummer, kopt: v.index.kop.d, salt: v.index.salj.d, val: v.ai.val.map((x) => x.symbol), reserv: Boolean(v.ai.reserv),
-      ai: v.resultat.ai.netto, aiStopp: (v.resultat.aiStopp ?? v.resultat.ai).netto, regler: v.resultat.regler.netto, index: v.resultat.index,
+      ai: v.resultat.ai.netto, aiStopp: (v.resultat.aiStopp ?? v.resultat.ai).netto, regler: v.resultat.regler.netto, lotteri: v.resultat.lotteri?.netto ?? null, index: v.resultat.index,
     })),
     totalt: totalt(veckor),
     signaler: Object.entries(SIGNALER).map(([id, s]) => ({ id, namn: s.namn, ...stat.rader[id], mogen: stat.mogen(id) })),
@@ -505,6 +507,7 @@ router.get('/veckan', asynk(async (req, res) => {
     })(),
     avgift: AVGIFT,
     stopp: STOPP,
+    stoppLotteri: STOPP_LOTTERI,
   });
 }));
 
@@ -542,7 +545,7 @@ router.get('/veckan/discord', asynk(async (req, res) => {
     ? hittills(forra, await hamtaFlera([INDEX, ...forra.kandidater.map((k) => k.symbol)], { ttl: 5 * 60_000 }))
     : null;
   // Färska siffror från förhandeln för det som köps idag
-  const kops = byten(vecka, forra).kop;
+  const kops = [...byten(vecka, forra).kop, ...lotteriLista(vecka)];
   const fh = await Promise.allSettled(kops.map((s) => hamtaForhandel(s)));
   const forhandel = Object.fromEntries(kops.flatMap((s, i) => (fh[i].status === 'fulfilled' && fh[i].value ? [[s, fh[i].value]] : [])));
   const meddelanden = veckanDiscord({
