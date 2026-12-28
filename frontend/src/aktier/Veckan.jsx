@@ -54,7 +54,7 @@ function LottoRad({ x, k, kop, sparaLank }) {
         </div>
         <div className="tabular text-right text-sm">
           <p className="text-gray-200">{kurs(k.kurs, k.valuta)}</p>
-          {k.procent != null && <Procent x={k.procent} className="text-[13px]" />}
+          {(k.procent ?? k.sedanKop) != null && <p className="text-[13px]"><Procent x={k.procent ?? k.sedanKop} /> <span className="text-gray-400">{k.procent != null ? 'veckan' : 'sedan köpet'}</span></p>}
         </div>
       </div>
       <ul className="flex flex-wrap gap-1.5" aria-label="Varför den är med">
@@ -90,7 +90,8 @@ function Val({ rad, val, behalls, kop, sparaLank }) {
         <div className="tabular shrink-0 text-right">
           <p className="font-medium text-white">{kurs(rad.kurs, rad.valuta)}</p>
           {rad.procent != null ? <p className="text-[13px]"><Procent x={rad.procent} /> <span className="text-gray-400">veckan</span></p>
-            : rad.rorelse5 != null && <p className="text-[13px]"><Procent x={rad.rorelse5} /> <span className="text-gray-400">förra veckan</span></p>}
+            : rad.sedanKop != null ? <p className="text-[13px]"><Procent x={rad.sedanKop} /> <span className="text-gray-400">sedan köpet</span></p>
+              : rad.rorelse5 != null && <p className="text-[13px]"><Procent x={rad.rorelse5} /> <span className="text-gray-400">förra veckan</span></p>}
         </div>
       </div>
       <Signaler lista={rad.signaler} />
@@ -315,9 +316,12 @@ function Lardomar({ data, ladda }) {
   );
 }
 
+const VISA_FORST = 8;
+
 export default function Veckan({ version, kop, sparaLank }) {
   const { data, fel, ladda } = useAktier('veckan', (d) => (d?.pagar ? 4_000 : 120_000));
   const [upptagen, setUpptagen] = useState(false);
+  const [allaKandidater, setAllaKandidater] = useState(false);
   const [korFel, setKorFel] = useState(null);
   useEffect(() => { if (version) ladda(); }, [version, ladda]);
 
@@ -388,8 +392,13 @@ export default function Veckan({ version, kop, sparaLank }) {
           {v.reglerBortvalda?.length > 0 && (
             <p className="text-xs text-gray-400">Reglerna hoppade över: {v.reglerBortvalda.map((b) => `${b.symbol} (${b.varfor.toLowerCase()})`).join(', ')}.</p>
           )}
+          {v.rapportTvivel?.length > 0 && (
+            <p className="text-xs text-gray-400">
+              Rapportdatum som inte stämde med Yahoo räknas inte: {v.rapportTvivel.map((x) => `${x.symbol} (Nasdaq ${datum(x.nasdaq, false)}, Yahoo ${datum(x.yahoo, false)})`).join(', ')}.
+            </p>
+          )}
           <ul className="flex flex-col">
-            {ovriga.map((k) => {
+            {(allaKandidater ? ovriga : ovriga.slice(0, VISA_FORST)).map((k) => {
               const inte = v.ai.inte?.find((x) => x.symbol === k.symbol);
               const o = k.panel && OMDOME[k.panel.veckor];
               return (
@@ -399,7 +408,7 @@ export default function Veckan({ version, kop, sparaLank }) {
                     <p className="truncate text-[13px] text-gray-400">{k.namn}</p>
                   </div>
                   <div className="tabular text-right text-sm">
-                    <p className="text-gray-200">{kurs(k.kurs, k.valuta)}{k.procent != null && <> <Procent x={k.procent} /></>}</p>
+                    <p className="text-gray-200">{kurs(k.kurs, k.valuta)}{(k.procent ?? k.sedanKop) != null && <> <Procent x={k.procent ?? k.sedanKop} /></>}</p>
                     {o && <p className="text-xs" style={{ color: o[1] }}>Panelen {o[0]}</p>}
                   </div>
                   <div className="flex shrink-0">
@@ -416,6 +425,11 @@ export default function Veckan({ version, kop, sparaLank }) {
               );
             })}
           </ul>
+          {ovriga.length > VISA_FORST && (
+            <Knapp stil="tyst" className="self-start" onClick={() => setAllaKandidater((x) => !x)} aria-expanded={allaKandidater}>
+              {allaKandidater ? 'Visa färre' : `Visa alla ${ovriga.length}`}
+            </Knapp>
+          )}
         </Panel>
       )}
 

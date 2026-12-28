@@ -119,13 +119,13 @@ export function bolag(symbol) {
   // LUGN: en sektor utan fond i låtsas-Yahoo. NERAT: energi, som går svagt.
   const sector = symbol === 'LUGN' ? 'Healthcare' : symbol === 'NERAT' ? 'Energy' : 'Technology'
   return {
-    // UPPAT har redan stigit 6,2 % i förhandeln
-    ...(symbol === 'UPPAT' && { price: { preMarketPrice: v(kurs * 1.062), regularMarketPrice: v(kurs), preMarketTime: v(Math.round(Date.now() / 1000) - 600) } }),
+    // UPPAT har redan stigit 6,2 % i förhandeln, KORT 9,1 %
+    ...({ UPPAT: 1, KORT: 1 }[symbol] && { price: { preMarketPrice: v(kurs * (symbol === 'KORT' ? 1.091 : 1.062)), regularMarketPrice: v(kurs), preMarketTime: v(Math.round(Date.now() / 1000) - 600) } }),
     assetProfile: { sector, industry: 'Software', longBusinessSummary: `${BOLAG[symbol][0]} säljer program till företag.` },
     financialData: { currentPrice: v(kurs), revenueGrowth: v(bra ? 0.184 : -0.12), earningsGrowth: v(0.25), profitMargins: v(bra ? 0.117 : -0.35), freeCashflow: v(2.4e8), totalCash: v(5.1e8), totalDebt: v(3.6e8), targetMeanPrice: v(kurs * 1.15), numberOfAnalystOpinions: v(19) },
     defaultKeyStatistics: { forwardPE: v(27.3), shortPercentOfFloat: v({ KORT: 0.28, DODA: 0.35 }[symbol] ?? 0.041) },
     summaryDetail: { marketCap: v({ SMA: 5e7, HOPPA: 9e8, KORT: 1.2e9, DODA: 1.5e9 }[symbol] ?? 4e9), priceToSalesTrailing12Months: v(6.8) },
-    calendarEvents: { earnings: { earningsDate: [v(Math.round(Date.now() / 1000) + (symbol === 'LUGN' ? 4 : 47) * DAG)] } },
+    calendarEvents: { earnings: { earningsDate: [v(Math.round(Date.now() / 1000) + (['LUGN', 'HOPPA'].includes(symbol) ? 4 : 47) * DAG)] } },
   }
 }
 
@@ -253,12 +253,16 @@ export function startaYahoo(port = 0) {
     if (u.pathname === '/api/calendar/earnings') {
       server.nasdaq = [...(server.nasdaq || []), [u.searchParams.get('date'), req.headers['user-agent']]]
       if (server.nasdaqNere) return svara(403, {})
+      // LUGN och HOPPA bara nära dagen Yahoo säger (om fyra dagar). UPPAT varje dag, fast Yahoo
+      // säger om 47 dagar: det datumet ska inte räknas.
+      const nara = Math.abs(Date.parse(`${u.searchParams.get('date')}T12:00:00Z`) - (Date.now() + 4 * 86400000)) <= 2 * 86400000
       return svara(200, { data: { rows: [
-        { symbol: 'LUGN', name: 'Lugn Tillväxt Corp', marketCap: '$4,000,000,000', time: 'time-after-hours' },
+        ...(nara ? [{ symbol: 'LUGN', name: 'Lugn Tillväxt Corp', marketCap: '$4,000,000,000', time: 'time-after-hours' }] : []),
+        { symbol: 'UPPAT', name: 'Stadig Uppåt Inc', marketCap: '$4,000,000,000', time: 'time-not-supplied' },
         { symbol: 'OKAND', name: 'Okänd', marketCap: '$9,100,000,000', time: 'time-pre-market' },
         { symbol: 'LITEN', name: 'Liten', marketCap: '$90,000,000', time: 'time-not-supplied' },
         { symbol: 'BRK/B', name: 'Berkshire', marketCap: 'N/A', time: 'time-not-supplied' },
-        { symbol: 'HOPPA', name: 'Hoppa Therapeutics', marketCap: '$900,000,000', time: 'time-after-hours' },
+        ...(nara ? [{ symbol: 'HOPPA', name: 'Hoppa Therapeutics', marketCap: '$900,000,000', time: 'time-after-hours' }] : []),
       ] }, status: { rCode: 200 } })
     }
     // Låtsas-Nasdaq: tidigare rapporter finns bara för HOPPA
