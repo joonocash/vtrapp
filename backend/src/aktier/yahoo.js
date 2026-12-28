@@ -212,3 +212,17 @@ export const hamtaForhandel = (symbol) =>
     return { kurs, procent: (kurs / stangt - 1) * 100, tid: ms };
   });
 
+// När de senaste kvartalen slutade, enligt Yahoo ("2026-09-30"). Används för att uppskatta
+// rapportdagar när Nasdaq inte svarar.
+export const hamtaKvartalsslut = (symbol) =>
+  cachad(`kvartalsslut:${symbol}`, 24 * 3600_000, async () => {
+    const q = process.env.AKTIER_YAHOO_URL
+      ? (await hamtaJson(`/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=earningsHistory`)).quoteSummary.result[0]
+      : await (await yf()).quoteSummary(symbol, { modules: ['earningsHistory'] }, { validateResult: false });
+    return (q.earningsHistory?.history || []).map((h) => {
+      const t = h?.quarter;
+      const ms = t instanceof Date ? t.getTime() : typeof tal(t) === 'number' ? tal(t) * 1000 : Date.parse(t);
+      return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : null;
+    }).filter(Boolean);
+  }, lugnKo);
+

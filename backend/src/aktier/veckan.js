@@ -14,12 +14,13 @@
 
 import { avanzaFalt } from './analys.js';
 import { lager, spara } from './lager.js';
-import { EGEN_LISTA, hamtaBolag, hamtaFlera, hamtaForhandel, hamtaLista } from './yahoo.js';
+import { EGEN_LISTA, hamtaBolag, hamtaFlera, hamtaForhandel, hamtaKvartalsslut, hamtaLista } from './yahoo.js';
 import { aiPa, fraga } from './ai.js';
 import { panel } from './ko.js';
-import { slutsats } from './panel.js';
+import { kassaManader, slutsats } from './panel.js';
+import { kollaRapport } from './sec.js';
 import {
-  aiLista, ANTAL_PANEL, ANTAL_SPARA, analysUnderlag, borslage, branschFor, chefUnderlag, SEKTORFONDER, stoppUtfall, VIX, EFTERANALYSEN, forsokStanga, forstaKopdag, fyllPriser, INDEX,
+  aiLista, ANTAL_LOTTERI, STOPP_LOTTERI, ANTAL_PANEL, ANTAL_SPARA, lasRapportdagar, lotteriPoang, lotteriSignaler, lotteriVarfor, rapportHopp, rapportRorelser, STOR, uppskattaRapportdagar, analysUnderlag, borslage, branschFor, chefUnderlag, SEKTORFONDER, stoppUtfall, VIX, EFTERANALYSEN, forsokStanga, forstaKopdag, fyllPriser, INDEX,
   LAGE, mandagen, newYork, nyVecka, OPPNAR, plusDagar, procent, rapportIVeckan, lasRapporter, SIGNALER, signalStatistik, signalText, text, uppdateraLardomar,
   valjAi, veckoSignaler, veckonummer, VECKOCHEFEN,
 } from './veckoregler.js';
@@ -27,11 +28,14 @@ import {
 // ---------- veckans val ----------
 
 const NASDAQ = () => process.env.AKTIER_NASDAQ_URL || 'https://api.nasdaq.com';
-const LISTOR = ['most_actives', 'day_gainers', 'day_losers', 'growth_technology_stocks', 'undervalued_growth_stocks', 'small_cap_gainers'];
+const LISTOR = [
+  'most_actives', 'day_gainers', 'day_losers', 'growth_technology_stocks', 'undervalued_growth_stocks', 'small_cap_gainers',
+  'most_shorted_stocks', 'aggressive_small_caps', 'undervalued_large_caps',
+];
 
 // Nasdaqs sida vill att det ser ut som en webbläsare
-async function nasdaqDag(datum) {
-  const r = await fetch(`${NASDAQ()}/api/calendar/earnings?date=${datum}`, {
+async function nasdaqJson(sokvag) {
+  const r = await fetch(`${NASDAQ()}${sokvag}`, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
       Accept: 'application/json, text/plain, */*',
@@ -42,15 +46,50 @@ async function nasdaqDag(datum) {
     signal: AbortSignal.timeout(15_000),
   });
   if (!r.ok) throw new Error(`Nasdaq svarade ${r.status}`);
-  return lasRapporter(await r.json(), datum);
+  return r.json();
+}
+
+const nasdaqDag = async (datum) => lasRapporter(await nasdaqJson(`/api/calendar/earnings?date=${datum}`), datum);
+
+// Högst `antal` åt gången, så att Nasdaq inte får hundra frågor samtidigt
+async function iOmgangar(lista, antal, fn) {
+  const ut = [];
+  for (let i = 0; i < lista.length; i += antal) ut.push(...await Promise.allSettled(lista.slice(i, i + antal).map(fn)));
+  return ut;
+}
+
+// Hur mycket aktien brukar röra sig på rapporterna. Rapportdagarna kommer från Nasdaq, och
+// annars uppskattas de från när Yahoo säger att kvartalen slutade. Sparas några dagar.
+const hoppMinne = new Map(); // symbol -> { tid, ttl, varde }
+async function hamtaHopp(symbol, c) {
+  const m = hoppMinne.get(symbol);
+  if (m && Date.now() - m.tid < m.ttl) return m.varde;
+  let varde = null;
+  try {
+    varde = rapportHopp(rapportRorelser(c, lasRapportdagar(await nasdaqJson(`/api/company/${encodeURIComponent(symbol)}/earnings-surprise`))));
+  } catch (err) {
+    console.warn(`[aktier] Nasdaqs rapporthistorik för ${symbol}:`, err.message);
+  }
+  if (!varde) {
+    try {
+      varde = rapportHopp(rapportRorelser(c, uppskattaRapportdagar(c, await hamtaKvartalsslut(symbol)), { exakt: true }), true);
+    } catch {
+      varde = null;
+    }
+  }
+  if (hoppMinne.size > 500) hoppMinne.clear();
+  hoppMinne.set(symbol, { tid: Date.now(), ttl: varde ? 3 * 86_400_000 : 3600_000, varde });
+  return varde;
 }
 
 // Veckans rapporter. Går Nasdaq inte att nå frågas Yahoo om de stora bolagen i stället.
 async function veckansRapporter(id, kopDag) {
   try {
     const dagar = await Promise.all([0, 1, 2, 3, 4].map((i) => nasdaqDag(plusDagar(id, i))));
-    const alla = dagar.flat().filter((r) => rapportIVeckan(r, id, kopDag) && r.borsvarde >= 2e9);
-    return { kalla: 'Nasdaq', rapporter: new Map(alla.sort((a, b) => b.borsvarde - a.borsvarde).slice(0, 80).map((r) => [r.symbol, r])) };
+    const alla = dagar.flat().filter((r) => rapportIVeckan(r, id, kopDag) && r.borsvarde >= 300e6).sort((a, b) => b.borsvarde - a.borsvarde);
+    // De stora får rapportsignalen. De mindre, värda 300 miljoner till 2 miljarder, går bara till Lotteri.
+    const valda = [...alla.filter((r) => r.borsvarde >= STOR).slice(0, 80), ...alla.filter((r) => r.borsvarde < STOR).slice(0, 60)];
+    return { kalla: 'Nasdaq', rapporter: new Map(valda.map((r) => [r.symbol, r])) };
   } catch (err) {
     console.warn('[aktier] Nasdaqs rapportkalender gick inte att nå, frågar Yahoo:', err.message);
     const symboler = [...new Set([...EGEN_LISTA, ...lager.foljer])];
@@ -58,7 +97,7 @@ async function veckansRapporter(id, kopDag) {
     const ut = new Map();
     svar.forEach((x, i) => {
       if (x.status !== 'fulfilled' || !x.value.rapport) return;
-      const r = { symbol: symboler[i], datum: newYork(x.value.rapport).datum, tid: null };
+      const r = { symbol: symboler[i], datum: newYork(x.value.rapport).datum, tid: null, borsvarde: x.value.borsvarde ?? null };
       if (rapportIVeckan(r, id, kopDag)) ut.set(r.symbol, r);
     });
     return { kalla: ut.size || svar.some((x) => x.status === 'fulfilled') ? 'Yahoo' : null, rapporter: ut };
@@ -121,7 +160,7 @@ async function gorVeckan(id, nuMs, steg) {
   const { kalla, rapporter } = await veckansRapporter(id, borjan);
 
   const listor = await Promise.allSettled(LISTOR.map((l) => hamtaLista(l)));
-  const franListor = [...new Set(listor.flatMap((r) => (r.status === 'fulfilled' ? r.value.map((q) => q.symbol) : [])))].slice(0, 120);
+  const franListor = [...new Set(listor.flatMap((r) => (r.status === 'fulfilled' ? r.value.map((q) => q.symbol) : [])))].slice(0, 160);
   const symboler = [...new Set([...rapporter.keys(), ...lager.foljer, ...lager.innehav.map((x) => x.symbol), ...EGEN_LISTA, ...franListor])].filter((s) => s !== INDEX);
   steg(`Hämtar kurser för ${symboler.length} aktier`);
   const charts = await hamtaFlera([INDEX, VIX, ...SEKTORFONDER, ...symboler], { ttl: 15 * 60_000, lugnt: true });
@@ -130,14 +169,16 @@ async function gorVeckan(id, nuMs, steg) {
   const lage = borslage(spy, charts.get(VIX), nuMs);
   const max = lage?.max ?? LAGE.gron.max;
 
-  const alla = [...charts].filter(([s, c]) => s !== INDEX && c.typ === 'EQUITY').flatMap(([symbol, c]) => {
-    const r = veckoSignaler(c, nuMs, rapporter.get(symbol));
-    if (!r.signaler.length) return [];
-    return [{
-      symbol, namn: c.namn, valuta: c.valuta, kurs: r.tal.kurs, signaler: r.signaler, poang: r.poang, bedomPoang: r.bedomning.poang,
-      rorelse5: r.rorelse5, chock: r.chock, rapport: rapporter.get(symbol) ? { datum: rapporter.get(symbol).datum, tid: rapporter.get(symbol).tid } : null,
-    }];
-  }).sort((a, b) => b.poang - a.poang).slice(0, ANTAL_SPARA + 10);
+  // Rapportsignalen bara för stora bolag, eller när storleken inte är känd (Yahoos reserv)
+  const storRapport = (r) => (r && (r.borsvarde == null || r.borsvarde >= STOR) ? r : null);
+  const rader = [...charts].filter(([s, c]) => s !== INDEX && c.typ === 'EQUITY')
+    .map(([symbol, c]) => ({ symbol, c, r: veckoSignaler(c, nuMs, storRapport(rapporter.get(symbol))) }));
+  const rapportFor = (symbol) => (rapporter.get(symbol) ? { datum: rapporter.get(symbol).datum, tid: rapporter.get(symbol).tid } : null);
+  const kandidat = ({ symbol, c, r }) => ({
+    symbol, namn: c.namn, valuta: c.valuta, kurs: r.tal.kurs, signaler: r.signaler, poang: r.poang, bedomPoang: r.bedomning.poang,
+    rorelse5: r.rorelse5, chock: r.chock, rapport: rapportFor(symbol),
+  });
+  const alla = rader.filter((x) => x.r.signaler.length).map(kandidat).sort((a, b) => b.poang - a.poang).slice(0, ANTAL_SPARA + 10);
 
   // Branschen: sektorns fond mot S&P 500 senaste månaden. Ett plus för starka, en upplysning för svaga.
   steg('Kollar branscherna');
@@ -152,12 +193,33 @@ async function gorVeckan(id, nuMs, steg) {
     }
   });
   const kandidater = alla.sort((a, b) => b.poang - a.poang).slice(0, ANTAL_SPARA);
+  const bolagFor = new Map(alla.map((k, i) => [k.symbol, bolag[i].status === 'fulfilled' ? bolag[i].value : null]));
+
+  // Lotteriets pott: allt som inte sållas bort, har rapport i veckan eller ökande volym
+  const pott = rader
+    .filter((x) => !x.r.bedomning.uteslut && !x.r.bedomning.het && (rapporter.has(x.symbol) || x.r.chock >= 1.5))
+    .sort((a, b) => (rapporter.has(b.symbol) - rapporter.has(a.symbol)) || (b.r.chock ?? 0) - (a.r.chock ?? 0))
+    .slice(0, 40);
+
+  // Hur mycket de brukar röra sig på rapporterna: till Veckochefen och Lotteriet
+  steg('Kollar hur aktierna brukar röra sig på rapporter');
+  const medRapport = [...new Set([...kandidater.filter((k) => k.signaler.includes('rapport')), ...pott.filter((x) => rapporter.has(x.symbol))].map((x) => x.symbol))];
+  const hopp = new Map();
+  (await iOmgangar(medRapport, 4, (sym) => hamtaHopp(sym, charts.get(sym)))).forEach((x, i) => { if (x.status === 'fulfilled' && x.value) hopp.set(medRapport[i], x.value); });
+  for (const k of kandidater) if (hopp.has(k.symbol)) k.hopp = hopp.get(k.symbol);
 
   const forra = lager.veckor.find((v) => v.id === plusDagar(id, -7));
   const agda = aiLista(forra);
   const granskade = kandidater.slice(0, ANTAL_PANEL);
-  // Börsläget sätter taket, för reglerna också
-  const regler = kandidater.slice(0, max).map((k) => k.symbol);
+  // Börsläget sätter taket, för reglerna också. Reglerna hoppar över bolag med hårda spärrar.
+  const regler = [];
+  const reglerBortvalda = [];
+  for (const k of kandidater) {
+    if (regler.length >= max) break;
+    const skal = await hardStopp(k.symbol, bolagFor.get(k.symbol));
+    if (skal) reglerBortvalda.push({ symbol: k.symbol, varfor: skal });
+    else regler.push(k.symbol);
+  }
   let ai = null;
 
   if (aiPa() && granskade.length) {
@@ -193,12 +255,15 @@ async function gorVeckan(id, nuMs, steg) {
     ai = { val: regler.map((symbol) => ({ symbol, varfor: '', risk: '' })), inte: [], text: '', reserv: true, fel: aiPa() ? 'Inga aktier hade någon signal' : 'AI:n är inte påslagen (GROQ_API_KEY saknas)' };
   }
 
+  steg('Lotteriet väljer chansbollar');
+  const lotteri = await valjLotteri({ pott, rapporter, hopp, kandidater, kandidat, rapportFor, ai, antal: Math.min(ANTAL_LOTTERI, max) });
+
   // Tog det så lång tid att börsen hann öppna köps det nästa dag
   let kopDag = forstaKopdag(nuMs + (Date.now() - startReal));
   if (kopDag < id) kopDag = id;
   const vecka = {
     id, nummer: veckonummer(id), skapad: Date.now(), kopDag, kalender: kalla, borslage: lage,
-    index: { symbol: INDEX }, kandidater, regler, ai,
+    index: { symbol: INDEX }, kandidater, regler, reglerBortvalda, ai, lotteri,
   };
   // Någon kan ha hunnit köpa (dubbelklick, timern): skriv aldrig över en vecka som köpts
   const i = lager.veckor.findIndex((v) => v.id === id);
@@ -210,6 +275,58 @@ async function gorVeckan(id, nuMs, steg) {
   spara();
   console.log(`[aktier] veckans val för vecka ${vecka.nummer}: ${ai.val.map((x) => x.symbol).join(', ') || 'inga'}${ai.reserv ? ' (reglerna valde)' : ''}`);
   return vecka;
+}
+
+// Samma hårda spärrar som panelen, men utan AI: kassan räcker under ett år, eller bolaget
+// varnar själv för konkurs hos SEC. Ger skälet, eller null. Går SEC inte att nå får den vara med.
+async function hardStopp(symbol, b) {
+  const manader = kassaManader(b);
+  if (manader != null && manader < 12) return `Kassan räcker bara ungefär ${Math.round(manader)} månader`;
+  if (!(b?.netto > 0 && b?.kassaflode > 0)) {
+    const sec = await kollaRapport(symbol).catch(() => null);
+    if (sec?.citat) return 'Bolaget skriver själv att det är osäkert om det kan leva vidare';
+  }
+  return null;
+}
+
+// Lotteriet: reglerna väljer chansbollar, utan AI, och med samma hårda spärrar.
+async function valjLotteri({ pott, rapporter, hopp, kandidater, kandidat, rapportFor, ai, antal }) {
+  const aiVal = new Set(aiLista({ ai }));
+  const bolag = await Promise.allSettled(pott.map((x) => hamtaBolag(x.symbol)));
+  const forslag = pott.flatMap((x, i) => {
+    const b = bolag[i].status === 'fulfilled' ? bolag[i].value : null;
+    const data = {
+      rapport: rapportFor(x.symbol), hopp: hopp.get(x.symbol), blankat: b?.blankat ?? null, chock: x.r.chock, rorelse5: x.r.rorelse5,
+      borsvarde: b?.borsvarde ?? rapporter.get(x.symbol)?.borsvarde ?? null, uteslut: x.r.bedomning.uteslut, het: x.r.bedomning.het,
+    };
+    const signaler = lotteriSignaler(data);
+    return signaler.length && !aiVal.has(x.symbol) ? [{ x, b, data, signaler, poang: lotteriPoang(data, signaler) }] : [];
+  }).sort((a, b) => b.poang - a.poang);
+
+  const val = [];
+  const bortvalda = [];
+  for (const f of forslag) {
+    if (val.length >= antal) break;
+    const skal = await hardStopp(f.x.symbol, f.b);
+    if (skal) bortvalda.push({ symbol: f.x.symbol, varfor: skal });
+    else val.push(f);
+  }
+
+  const fh = await Promise.allSettled(val.map((f) => hamtaForhandel(f.x.symbol)));
+  return {
+    antal,
+    val: val.map((f, i) => {
+      let k = kandidater.find((y) => y.symbol === f.x.symbol);
+      if (!k) {
+        k = { ...kandidat(f.x), ...(f.data.hopp && { hopp: f.data.hopp }) };
+        kandidater.push(k);
+      }
+      if (fh[i].status === 'fulfilled' && fh[i].value) k.forhandel = fh[i].value;
+      k.lotteri = { signaler: f.signaler, poang: f.poang };
+      return { symbol: f.x.symbol, signaler: f.signaler, poang: f.poang, varfor: lotteriVarfor(f.data, f.signaler) };
+    }),
+    bortvalda,
+  };
 }
 
 // ---------- timern ----------
@@ -289,6 +406,7 @@ export function visaKandidat(k, agda, charts = null) {
     ...avanzaFalt(k.symbol, lager.avanza, k.namn),
     signaler: k.signaler.map((s) => ({ id: s, namn: namn(s) })),
     underStopp: charts && k.kop && !k.salj ? stoppUtfall(charts.get(k.symbol), k.kop) : k.stopp || null,
+    ...(k.lotteri && { underStoppLotteri: charts && k.kop && !k.salj ? stoppUtfall(charts.get(k.symbol), k.kop, null, STOPP_LOTTERI) : k.stoppLotteri || null }),
     procent: procent(k),
     ager: agda.has(k.symbol),
   };

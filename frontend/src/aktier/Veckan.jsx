@@ -20,6 +20,60 @@ function Signaler({ lista }) {
   );
 }
 
+const LOTTO = { hopp: ['Stora hopp på rapporter', '#ffd166'], blankad: ['Mycket blankad', '#fca5a5'], fart: ['Litet bolag med fart', '#9dbbff'] };
+
+// Lotteriet: chansbollar som reglerna väljer, med låtsas-stop på −15 %
+function Lotteri({ v, stopp, kop, sparaLank }) {
+  if (!v.lotteri) return null;
+  const rader = v.lotteri.val.map((x) => ({ x, k: v.kandidater.find((k) => k.symbol === x.symbol) })).filter((r) => r.k);
+  return (
+    <Panel titel="Lotteri" under={`Små chansbollar som kan röra sig mycket åt båda hållen. Reglerna väljer, utan AI, och låtsas-stoppen ligger på −${stopp} %. Sådana här aktier går i snitt sämre än börsen, så facit får visa om det stämmer här.`}>
+      {rader.length ? (
+        <ul className="flex flex-col">
+          {rader.map(({ x, k }) => <LottoRad key={x.symbol} x={x} k={k} kop={kop} sparaLank={sparaLank} />)}
+        </ul>
+      ) : (
+        <Tom>Inga chansbollar den här veckan.</Tom>
+      )}
+      {v.lotteri.bortvalda?.length > 0 && (
+        <p className="text-xs text-gray-400">Sållades bort: {v.lotteri.bortvalda.map((b) => `${b.symbol} (${b.varfor.toLowerCase()})`).join(', ')}.</p>
+      )}
+    </Panel>
+  );
+}
+
+function LottoRad({ x, k, kop, sparaLank }) {
+  const [upptagen, setUpptagen] = useState(false);
+  const [letar, setLetar] = useState(false);
+  return (
+    <li className="flex flex-col gap-2 border-t border-ink-line py-3.5 first:border-0 first:pt-0 last:pb-0">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <p className="font-medium text-white">{k.symbol}</p>
+          <p className="truncate text-[13px] text-gray-400">{k.namn}</p>
+        </div>
+        <div className="tabular text-right text-sm">
+          <p className="text-gray-200">{kurs(k.kurs, k.valuta)}</p>
+          {k.procent != null && <Procent x={k.procent} className="text-[13px]" />}
+        </div>
+      </div>
+      <ul className="flex flex-wrap gap-1.5" aria-label="Varför den är med">
+        {x.signaler.map((s) => <li key={s} className="rounded-md bg-white/[0.05] px-2 py-0.5 text-xs" style={{ color: LOTTO[s][1] }}>{LOTTO[s][0]}</li>)}
+      </ul>
+      <p className="text-sm text-gray-200">{x.varfor}</p>
+      <Extra rad={{ ...k, underStopp: k.underStoppLotteri, lottoRad: true }} />
+      <div className="flex flex-wrap gap-2">
+        <KollKnapp rad={k} stil="tyst" bara className="!px-3" />
+        <AvanzaKnapp rad={k} onSok={() => setLetar(true)} className="flex-1" />
+        <Knapp className="flex-1" disabled={upptagen} onClick={async () => { setUpptagen(true); await kop(k.symbol, 'veckor'); setUpptagen(false); }}>
+          {k.ager && <Check className="h-4 w-4 text-[#4ade80]" aria-hidden="true" />}{k.ager ? 'Köpt, köp mer' : 'Jag köpte'}
+        </Knapp>
+      </div>
+      {letar && !k.harLank && <SparaLank rad={k} sparaLank={sparaLank} stang={() => setLetar(false)} />}
+    </li>
+  );
+}
+
 const OMDOME = { rimligt: ['ja', '#4ade80'], tveksamt: ['tvekar', '#ffd166'], avsta: ['nej', '#fca5a5'] };
 
 function Val({ rad, val, behalls, kop, sparaLank }) {
@@ -64,6 +118,7 @@ function Extra({ rad }) {
   const f = rad.forhandel;
   const rader = [
     rad.underStopp && [`Under stop-nivån sedan ${datum(rad.underStopp.d)}`, '#fca5a5'],
+    rad.hopp && [`${rad.lottoRad ? 'Senaste rapporterna' : `Brukar röra sig ungefär ${tal(rad.hopp.typisk, 1)}\u00a0% på rapporterna, senaste`}: ${rad.hopp.senaste.map((x) => procent(x)).join(', ')}${rad.hopp.uppskattad ? ' (dagarna är uppskattade)' : ''}`, '#b4bdd0'],
     f && Math.abs(f.procent) >= 0.05 && [`Förhandeln ${procent(f.procent)}${f.procent >= 4 ? ', köpet blir dyrare' : f.procent <= -4 ? ', kolla nyheterna' : ''}`, Math.abs(f.procent) >= 4 ? '#ffd166' : '#b4bdd0'],
     rad.bransch?.lage === 'svag' && [`Svag bransch: ${rad.bransch.namn.toLowerCase()}, ${procent(rad.bransch.mot)} mot S&P 500`, '#b4bdd0'],
   ].filter(Boolean);
@@ -140,10 +195,16 @@ function Facit({ data }) {
     <Panel titel="Facit" under={`Låtsasköp vid öppning, sälj vid öppning en vecka senare. Efter ${tal(data.avgift * 2, 0)} % i avgift per byte: courtage och valutaväxling, ${tal(data.avgift / 2, 2)} % vardera åt varje håll. Med stop säljs en aktie direkt om den faller ${data.stopp} % under köpet.`}>
       {t.veckor ? (
         <>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <Ruta etikett="AI:ns val, totalt" varde={procent(t.ai)} farg={t.ai >= t.index ? '#4ade80' : '#f87171'} under={`Slog S&P 500 ${t.aiSlog} av ${t.veckor} veckor`} />
             <Ruta etikett={`AI:ns val med stop −${data.stopp} %`} varde={procent(t.aiStopp)} farg={t.aiStopp >= t.index ? '#4ade80' : '#f87171'} under={`Slog S&P 500 ${t.aiStoppSlog} av ${t.veckor} veckor`} />
             <Ruta etikett="Reglernas bästa" varde={procent(t.regler)} farg={t.regler >= t.index ? '#4ade80' : '#f87171'} under={`Slog S&P 500 ${t.reglerSlog} av ${t.veckor} veckor`} />
+            <Ruta
+              etikett={`Lotteri, stop \u2212${data.stoppLotteri} %`}
+              varde={t.lotteri.veckor ? procent(t.lotteri.total) : '–'}
+              farg={!t.lotteri.veckor ? '#b4bdd0' : t.lotteri.total >= t.lotteri.index ? '#4ade80' : '#f87171'}
+              under={t.lotteri.veckor ? `S&P 500 ${procent(t.lotteri.index)} samma ${t.lotteri.veckor === 1 ? 'vecka' : `${t.lotteri.veckor} veckor`}` : 'Kommer när en vecka med Lotteri är slut'}
+            />
             <Ruta etikett="S&P 500, utan avgifter" varde={procent(t.index)} farg="#d5dbe7" under={`${t.veckor} ${t.veckor === 1 ? 'vecka' : 'veckor'}`} />
           </div>
           <dl className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
@@ -158,6 +219,7 @@ function Facit({ data }) {
                   <th scope="col" className="py-2 pr-3 text-right font-medium">AI</th>
                   <th scope="col" className="hidden py-2 pr-3 text-right font-medium sm:table-cell">Med stop</th>
                   <th scope="col" className="py-2 pr-3 text-right font-medium">Regler</th>
+                  <th scope="col" className="py-2 pr-3 text-right font-medium">Lotteri</th>
                   <th scope="col" className="py-2 text-right font-medium">S&P 500</th>
                 </tr>
               </thead>
@@ -171,6 +233,7 @@ function Facit({ data }) {
                     <td className="whitespace-nowrap py-2 pr-2 text-right sm:pr-3"><Procent x={v.ai} /></td>
                     <td className="hidden whitespace-nowrap py-2 pr-3 text-right sm:table-cell"><Procent x={v.aiStopp} /></td>
                     <td className="whitespace-nowrap py-2 pr-2 text-right sm:pr-3"><Procent x={v.regler} /></td>
+                    <td className="whitespace-nowrap py-2 pr-2 text-right sm:pr-3">{v.lotteri == null ? <span className="text-gray-500">–</span> : <Procent x={v.lotteri} />}</td>
                     <td className="whitespace-nowrap py-2 text-right"><Procent x={v.index} /></td>
                   </tr>
                 ))}
@@ -275,7 +338,7 @@ export default function Veckan({ version, kop, sparaLank }) {
   const v = data.aktuell;
   const visaFel = korFel || (data.fel && !data.pagar && data.fel.id === data.nasta.id ? data.fel.text : null);
   const valda = v ? v.ai.val.map((x) => ({ val: x, rad: v.kandidater.find((k) => k.symbol === x.symbol) })).filter((x) => x.rad) : [];
-  const ovriga = v ? v.kandidater.filter((k) => !v.ai.val.some((x) => x.symbol === k.symbol)) : [];
+  const ovriga = v ? v.kandidater.filter((k) => k.signaler.length && !v.ai.val.some((x) => x.symbol === k.symbol)) : [];
   const forra = data.forra;
 
   return (
@@ -298,9 +361,10 @@ export default function Veckan({ version, kop, sparaLank }) {
             <Borslage lage={v.borslage} />
             {data.byten && forra && <Byten byten={data.byten} forra={forra} gjort={Boolean(v.kopt)} />}
             {v.hittills && (
-              <div className="grid gap-3 sm:grid-cols-3">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <Ruta etikett="AI:ns val hittills" varde={procent(v.hittills.ai)} farg={v.hittills.ai >= (v.hittills.index ?? 0) ? '#4ade80' : '#f87171'} under="Före avgifter" />
                 <Ruta etikett="Reglernas val hittills" varde={procent(v.hittills.regler)} farg="#d5dbe7" under="Före avgifter" />
+                {v.hittills.lotteri != null && <Ruta etikett="Lotteriet hittills" varde={procent(v.hittills.lotteri)} farg="#d5dbe7" under="Före avgifter" />}
                 <Ruta etikett="S&P 500 hittills" varde={procent(v.hittills.index)} farg="#d5dbe7" under={`Sedan öppningen ${datum(v.kopt, false)}`} />
               </div>
             )}
@@ -317,8 +381,13 @@ export default function Veckan({ version, kop, sparaLank }) {
         )}
       </section>
 
+      {v && <Lotteri v={v} stopp={data.stoppLotteri} kop={kop} sparaLank={sparaLank} />}
+
       {v && ovriga.length > 0 && (
         <Panel titel="Fler kandidater" under={`Sorterade efter signaler. Reglerna köper de översta, utan AI, lika många som börsläget tillåter.${v.kalender ? ` Rapporterna kommer från ${v.kalender}.` : ' Rapportkalendern gick inte att nå.'}`}>
+          {v.reglerBortvalda?.length > 0 && (
+            <p className="text-xs text-gray-400">Reglerna hoppade över: {v.reglerBortvalda.map((b) => `${b.symbol} (${b.varfor.toLowerCase()})`).join(', ')}.</p>
+          )}
           <ul className="flex flex-col">
             {ovriga.map((k) => {
               const inte = v.ai.inte?.find((x) => x.symbol === k.symbol);
@@ -352,9 +421,10 @@ export default function Veckan({ version, kop, sparaLank }) {
 
       {forra?.hittills && !forra.stangd && (
         <Panel titel={`Förra veckan, vecka ${forra.nummer}`} under="Inte slut än: den säljs vid öppning. Före avgifter, till senaste kursen.">
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Ruta etikett="AI" varde={procent(forra.hittills.ai)} farg="#d5dbe7" under={forra.ai.val.map((x) => x.symbol).join(', ') || 'Inga köp'} />
             <Ruta etikett="Reglerna" varde={procent(forra.hittills.regler)} farg="#d5dbe7" under={forra.regler.join(', ') || 'Inga köp'} />
+            {forra.hittills.lotteri != null && <Ruta etikett="Lotteriet" varde={procent(forra.hittills.lotteri)} farg="#d5dbe7" under={forra.lotteri.val.map((x) => x.symbol).join(', ') || 'Inga köp'} />}
             <Ruta etikett="S&P 500" varde={procent(forra.hittills.index)} farg="#d5dbe7" />
           </div>
         </Panel>

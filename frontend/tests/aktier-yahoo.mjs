@@ -27,7 +27,14 @@ export const BOLAG = {
   '^VIX': ['VIX', 15, 0, 0.02, 0.01, 1],
   XLK: ['Technology Select Sector SPDR', 200, 0.004, 0.004, 0.003, 1],
   XLE: ['Energy Select Sector SPDR', 90, -0.002, 0.004, -0.004, 1],
+  // Lotteriet: ett litet bolag som hoppar på rapporterna, och ett som är hårt blankat
+  HOPPA: ['Hoppa Therapeutics', 30, 0.001, 0.008, 0.004, 1],
+  KORT: ['Kort Position Inc', 25, 0.0015, 0.01, 0.006, 1],
+  DODA: ['Döende Bolag Inc', 20, 0.0005, 0.01, 0.005, 1], // ännu mer blankad, men varnar för konkurs hos SEC
 }
+
+// HOPPA: så här mycket hoppade kursen dagen efter de fyra senaste rapporterna (dagar från slutet)
+const HOPPA_HOPP = { 21: 1.12, 84: 0.88, 147: 1.1, 210: 0.87 }
 
 const slump = (fro) => () => {
   fro = (fro * 16807) % 2147483647
@@ -57,6 +64,7 @@ export function chart(symbol, nu = Date.now() / 1000) {
   let k = start
   tider.forEach((_, i) => {
     k *= i === tider.length - 1 ? 1 + idag : 1 + drift + (r() - 0.5) * 2 * svang
+    if (symbol === 'HOPPA' && HOPPA_HOPP[tider.length - 1 - i]) k *= HOPPA_HOPP[tider.length - 1 - i]
     close.push(Math.round(k * 100) / 100)
   })
   const sista = tider[tider.length - 1]
@@ -76,7 +84,7 @@ export function chart(symbol, nu = Date.now() / 1000) {
           // Öppnar en halv procent över gårdagens stängning
           close, open: close.map((c, i) => Math.round((i ? close[i - 1] : c) * 100.5) / 100), high: close.map((c) => c * 1.01), low: close.map((c) => c * 0.99),
           // SOLX: volymen har fördubblats de senaste två veckorna
-          volume: close.map((_, i) => (i === close.length - 1 ? Math.round(8e6 * volym) : Math.round(8e6 * (0.8 + r() * 0.4) * (symbol === 'SOLX' && i > close.length - 11 ? 2 : 1)))),
+          volume: close.map((_, i) => (i === close.length - 1 ? Math.round(8e6 * volym) : Math.round(8e6 * (0.8 + r() * 0.4) * (symbol === 'SOLX' && i > close.length - 11 ? 2 : ['KORT', 'DODA'].includes(symbol) && i > close.length - 7 ? 2.5 : 1)))),
         }] },
       }],
       error: null,
@@ -103,7 +111,7 @@ export function bolag(symbol) {
     return {
       assetProfile: { sector: 'Technology', industry: 'Solar', longBusinessSummary: 'Gör tunna solceller.' },
       financialData: { currentPrice: v(kurs), financialCurrency: 'USD', totalRevenue: v(337e3), revenueGrowth: v(5.143), profitMargins: v(0), operatingCashflow: v(-7.1e6), freeCashflow: v(-3.4e6), totalCash: v(12.991e6), totalDebt: v(965073) },
-      defaultKeyStatistics: { netIncomeToCommon: v(-7.9e6) },
+      defaultKeyStatistics: { netIncomeToCommon: v(-7.9e6), shortPercentOfFloat: v(0.3) },
       summaryDetail: { marketCap: v(7e6), priceToSalesTrailing12Months: v(20.8) },
       calendarEvents: { earnings: { earningsDate: [] } },
     }
@@ -115,8 +123,8 @@ export function bolag(symbol) {
     ...(symbol === 'UPPAT' && { price: { preMarketPrice: v(kurs * 1.062), regularMarketPrice: v(kurs), preMarketTime: v(Math.round(Date.now() / 1000) - 600) } }),
     assetProfile: { sector, industry: 'Software', longBusinessSummary: `${BOLAG[symbol][0]} säljer program till företag.` },
     financialData: { currentPrice: v(kurs), revenueGrowth: v(bra ? 0.184 : -0.12), earningsGrowth: v(0.25), profitMargins: v(bra ? 0.117 : -0.35), freeCashflow: v(2.4e8), totalCash: v(5.1e8), totalDebt: v(3.6e8), targetMeanPrice: v(kurs * 1.15), numberOfAnalystOpinions: v(19) },
-    defaultKeyStatistics: { forwardPE: v(27.3), shortPercentOfFloat: v(0.041) },
-    summaryDetail: { marketCap: v(symbol === 'SMA' ? 5e7 : 4e9), priceToSalesTrailing12Months: v(6.8) },
+    defaultKeyStatistics: { forwardPE: v(27.3), shortPercentOfFloat: v({ KORT: 0.28, DODA: 0.35 }[symbol] ?? 0.041) },
+    summaryDetail: { marketCap: v({ SMA: 5e7, HOPPA: 9e8, KORT: 1.2e9, DODA: 1.5e9 }[symbol] ?? 4e9), priceToSalesTrailing12Months: v(6.8) },
     calendarEvents: { earnings: { earningsDate: [v(Math.round(Date.now() / 1000) + (symbol === 'LUGN' ? 4 : 47) * DAG)] } },
   }
 }
@@ -157,7 +165,7 @@ export function kvartal(drift, netto) {
 
 // Låtsas-SEC: bara SOLX har en rapport, och den har varningen gömd bland standardtexten
 const SEC = {
-  '/files/company_tickers.json': { 0: { cik_str: 77, ticker: 'SOLX', title: 'SOLX' }, 1: { cik_str: 78, ticker: 'NERAT', title: 'NERAT' } },
+  '/files/company_tickers.json': { 0: { cik_str: 77, ticker: 'SOLX', title: 'SOLX' }, 1: { cik_str: 78, ticker: 'NERAT', title: 'NERAT' }, 2: { cik_str: 77, ticker: 'DODA', title: 'DODA' } },
   '/submissions/CIK0000000077.json': { cik: '0000000077', filings: { recent: { form: ['4', '8-K', '10-Q', '10-Q'], filingDate: ['2026-12-18', '2026-12-18', '2026-11-06', '2026-08-06'], accessionNumber: ['0-1', '0-2', '0001193125-26-451929', '0-4'], primaryDocument: ['a.xml', 'b.htm', 'solx-10q.htm', 'd.htm'] } } },
   '/submissions/CIK0000000078.json': { cik: '0000000078', filings: { recent: { form: ['10-K'], filingDate: ['2026-03-01'], accessionNumber: ['0000000078-26-000001'], primaryDocument: ['nerat-10k.htm'] } } },
 }
@@ -166,7 +174,16 @@ const RAPPORT = {
   '/Archives/edgar/data/78/000000007826000001/nerat-10k.htm': '<p>If we cannot borrow, this could raise substantial doubt about our ability to continue as a going concern.</p>',
 }
 
-const LISTOR = { day_gainers: ['RAKET', 'SMA', 'UPPAT'], day_losers: ['NERAT', 'QSX'] }
+const LISTOR = { day_gainers: ['RAKET', 'SMA', 'UPPAT'], day_losers: ['NERAT', 'QSX'], most_shorted_stocks: ['SOLX', 'KORT', 'DODA'] }
+
+// HOPPA:s rapporter kom efter stängning dagen före hoppen, i Nasdaqs format "MM/DD/YYYY"
+export function hoppaRapporter(nu = Date.now() / 1000) {
+  const tider = chart('HOPPA', nu).chart.result[0].timestamp
+  return Object.keys(HOPPA_HOPP).map((bak) => {
+    const d = new Date(tider[tider.length - 2 - Number(bak)] * 1000).toISOString().slice(0, 10)
+    return `${d.slice(5, 7)}/${d.slice(8, 10)}/${d.slice(0, 4)}`
+  })
+}
 
 export function startaYahoo(port = 0) {
   const server = http.createServer((req, res) => {
@@ -236,7 +253,14 @@ export function startaYahoo(port = 0) {
         { symbol: 'OKAND', name: 'Okänd', marketCap: '$9,100,000,000', time: 'time-pre-market' },
         { symbol: 'LITEN', name: 'Liten', marketCap: '$90,000,000', time: 'time-not-supplied' },
         { symbol: 'BRK/B', name: 'Berkshire', marketCap: 'N/A', time: 'time-not-supplied' },
+        { symbol: 'HOPPA', name: 'Hoppa Therapeutics', marketCap: '$900,000,000', time: 'time-after-hours' },
       ] }, status: { rCode: 200 } })
+    }
+    // Låtsas-Nasdaq: tidigare rapporter finns bara för HOPPA
+    const historik = /^\/api\/company\/([^/]+)\/earnings-surprise$/.exec(u.pathname)
+    if (historik) {
+      if (server.nasdaqNere || historik[1] !== 'HOPPA') return svara(404, { data: null })
+      return svara(200, { data: { symbol: 'HOPPA', earningsSurpriseTable: { rows: hoppaRapporter().map((dateReported) => ({ fiscalQtrEnd: 'Sep 2026', dateReported, eps: 0.1, consensusForecast: '0.1', percentageSurprise: '1' })) } } })
     }
     if (u.pathname === '/v1/finance/search') {
       const s = u.searchParams.get('q')
