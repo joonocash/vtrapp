@@ -728,11 +728,16 @@ process.env.SEC_URL = `http://127.0.0.1:${yahoo.address().port}`
 process.env.SEC_KONTAKT = 'jag@example.com'
 process.env.AKTIER_NASDAQ_URL = `http://127.0.0.1:${yahoo.address().port}`
 process.env.GEMINI_PAUSER = '5,10'
+// Korta pauser i Yahoo-kön och mellan Nasdaq-omgångarna, så att testerna går fort
+process.env.AKTIER_YAHOO_PAUS_MS = '10'
+process.env.AKTIER_YAHOO_VILA_MS = '60'
+process.env.AKTIER_NASDAQ_PAUS_MS = '5'
 for (const k of ['GROQ_API_KEY', 'GROQ_MODEL', 'GROQ_MODEL_LITEN', 'GEMINI_API_KEY', 'GEMINI_MODEL']) delete process.env[k]
 const express = createRequire(new URL('../../backend/package.json', import.meta.url))('express')
 const { default: router, dagligtFacit } = await import('../../backend/src/routes/aktier.js')
 const { lager } = await import('../../backend/src/aktier/lager.js')
 const W = await import('../../backend/src/aktier/veckan.js')
+const Y = await import('../../backend/src/aktier/yahoo.js')
 const app = express().use(express.json()).use('/api/aktier', router).use((e, q, s, n) => s.status(500).json({ error: e.message }))
 const server = await new Promise((k) => { const s = app.listen(0, '127.0.0.1', () => k(s)) })
 const api = async (metod, vag, body) => {
@@ -1240,6 +1245,32 @@ await test('veckans facit: veckor stängs, Efteranalysen skriver lärdomar och n
   const [, sidan] = await api('GET', 'veckan')
   assert.equal(sidan.aktuell.kandidater[0].underStopp.d, dagar.at(-2).d)
   lager.veckor.pop()
+})
+
+await test('Yahoo-kön pausar efter några hämtningar, och väntar och provar igen vid 429', async () => {
+  const ko = Y.nyKo(2, { omgang: 3, paus: 150, vila: 120 })
+  const start = Date.now()
+  const tider = await Promise.all(Array.from({ length: 7 }, () => ko(async () => { const t = Date.now() - start; await new Promise((k) => setTimeout(k, 5)); return t })))
+  assert.ok(tider.slice(0, 3).every((t) => t < 100), JSON.stringify(tider))
+  assert.ok(tider.slice(3).every((t) => t >= 140), JSON.stringify(tider)) // efter tredje: paus för alla
+  // 429: hela kön väntar och anropet görs en gång till. Andra fel går rakt igenom.
+  let forsok = 0
+  const t0 = Date.now()
+  assert.equal(await ko(async () => { forsok += 1; if (forsok === 1) { const e = new Error('Yahoo svarade 429'); e.status = 429; throw e } return 'ok' }), 'ok')
+  assert.ok(forsok === 2 && Date.now() - t0 >= 110)
+  await assert.rejects(ko(async () => { throw new Error('Too Many Requests') }), /Too Many/) // bara en omgång till
+  await assert.rejects(ko(async () => { throw new Error('trasigt') }), /trasigt/)
+  const utan = Y.nyKo(1)
+  await assert.rejects(utan(async () => { const e = new Error('x'); e.status = 429; throw e }), /x/) // snabbkön väntar aldrig
+})
+
+await test('veckans hämtning klarar att Yahoo säger stopp en stund', async () => {
+  yahoo.anrop = []
+  yahoo.trotsig = 3
+  // Nya aktier som inte finns i minnet än
+  const charts = await Y.hamtaFlera(['HOPPA', 'KORT', 'DODA', 'XLE'], { ttl: 1, lugnt: true })
+  assert.deepEqual([...charts.keys()].sort(), ['DODA', 'HOPPA', 'KORT', 'XLE'])
+  assert.equal(yahoo.trotsig, 0)
 })
 
 await test('om Yahoo är nere finns köpen kvar', async () => {

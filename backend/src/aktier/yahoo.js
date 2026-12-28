@@ -21,16 +21,41 @@ export const EGEN_LISTA = (
   'VRTX REGN MRNA JPM GS V MA AXP WMT COST HD MCD KO'
 ).split(' ');
 
+const sov = (ms) => new Promise((klar) => setTimeout(klar, ms));
+const ms = (namn, standard) => Number(process.env[namn]) || standard;
+
+// Säger Yahoo "för många frågor" (429)?
+const forMycket = (err) => err?.status === 429 || /\b429\b|too many requests/i.test(err?.message || '');
+
 // Högst `max` anrop åt gången. Skannern har en egen kö, så att dina egna aktier
 // inte behöver vänta på att hundra andra ska hämtas.
-function nyKo(max) {
+// omgang + paus: efter så många anrop pausar kön en stund, så att Yahoo inte tröttnar.
+// Säger Yahoo ändå stopp väntar hela kön längre (vila) och anropet görs en gång till.
+export function nyKo(max, { omgang = 0, paus = 0, vila = 0 } = {}) {
   let aktiva = 0;
+  let startade = 0;
+  let grind = Promise.resolve(); // alla nya anrop väntar på den här
   const vantar = [];
+  const vanta = (tid) => {
+    const nu = sov(tid);
+    grind = Promise.all([grind, nu]);
+    return grind;
+  };
   return async (fn) => {
     if (aktiva >= max) await new Promise((klar) => vantar.push(klar));
     else aktiva += 1;
     try {
-      return await fn();
+      await grind;
+      startade += 1;
+      if (omgang && startade % omgang === 0) vanta(paus);
+      try {
+        return await fn();
+      } catch (err) {
+        if (!vila || !forMycket(err)) throw err;
+        console.warn(`[aktier] Yahoo säger att det blir för mycket, alla pausar ${Math.round(vila / 1000)} s`);
+        await vanta(vila);
+        return await fn();
+      }
     } finally {
       // Lämna över platsen till nästa i kön, eller släpp den
       if (vantar.length) vantar.shift()();
@@ -39,7 +64,8 @@ function nyKo(max) {
   };
 }
 const snabbKo = nyKo(5);
-const lugnKo = nyKo(4);
+// Skannern och veckans val hämtar hundratals: paus 2 s efter var 25:e, och 30 s om Yahoo säger stopp
+const lugnKo = nyKo(4, { omgang: 25, paus: ms('AKTIER_YAHOO_PAUS_MS', 2000), vila: ms('AKTIER_YAHOO_VILA_MS', 30_000) });
 
 async function hamtaJson(sokvag) {
   let senaste;
@@ -49,10 +75,12 @@ async function hamtaJson(sokvag) {
         headers: { 'User-Agent': 'Mozilla/5.0', Accept: 'application/json' },
         signal: AbortSignal.timeout(TIMEOUT_MS),
       });
-      if (r.status === 404) {
-        const fel = new Error('Aktien finns inte hos Yahoo');
-        fel.status = 404;
-        throw fel;
+      if (r.status === 404 || r.status === 429) {
+        const fel = new Error(r.status === 404 ? 'Aktien finns inte hos Yahoo' : 'Yahoo svarade 429, för många frågor');
+        fel.status = r.status;
+        if (r.status === 404) throw fel;
+        senaste = fel;
+        continue; // prova nästa adress
       }
       if (!r.ok) throw new Error(`Yahoo svarade ${r.status}`);
       return await r.json();
@@ -155,7 +183,8 @@ async function hamtaKvartal(symbol) {
 
 // Bolagets siffror: tillväxt, vinst, skulder, värdering och nästa rapport.
 const MODULER = ['assetProfile', 'financialData', 'defaultKeyStatistics', 'summaryDetail', 'calendarEvents'];
-export const hamtaBolag = (symbol) =>
+// lugnt: i kön med pauser, för veckans val som hämtar många på en gång
+export const hamtaBolag = (symbol, { lugnt = false } = {}) =>
   cachad(`bolag:${symbol}`, 6 * 3600_000, async () => {
     const q = process.env.AKTIER_YAHOO_URL
       ? (await hamtaJson(`/v10/finance/quoteSummary/${encodeURIComponent(symbol)}?modules=${MODULER.join(',')}`)).quoteSummary.result[0]
@@ -195,7 +224,7 @@ export const hamtaBolag = (symbol) =>
       blankat: tal(n.shortPercentOfFloat),
       rapport: datum.filter((x) => x > Date.now() - 86_400_000).sort((a, b) => a - b)[0] ?? null,
     };
-  });
+  }, lugnt ? lugnKo : snabbKo);
 
 // Kursen i förhandeln (04:00–09:30 i New York) jämfört med senaste stängningen, eller null
 // om det inte finns någon färsk. Under förhandeln är regularMarketPrice gårdagens stängning.
