@@ -51,10 +51,14 @@ async function nasdaqJson(sokvag) {
 
 const nasdaqDag = async (datum) => lasRapporter(await nasdaqJson(`/api/calendar/earnings?date=${datum}`), datum);
 
-// Högst `antal` åt gången, så att Nasdaq inte får hundra frågor samtidigt
+// Högst `antal` åt gången, med en liten paus emellan, så att Nasdaq inte får hundra frågor samtidigt
+const NASDAQ_PAUS = () => Number(process.env.AKTIER_NASDAQ_PAUS_MS) || 1000;
 async function iOmgangar(lista, antal, fn) {
   const ut = [];
-  for (let i = 0; i < lista.length; i += antal) ut.push(...await Promise.allSettled(lista.slice(i, i + antal).map(fn)));
+  for (let i = 0; i < lista.length; i += antal) {
+    if (i) await new Promise((klar) => setTimeout(klar, NASDAQ_PAUS()));
+    ut.push(...await Promise.allSettled(lista.slice(i, i + antal).map(fn)));
+  }
   return ut;
 }
 
@@ -93,7 +97,7 @@ async function veckansRapporter(id, kopDag) {
   } catch (err) {
     console.warn('[aktier] Nasdaqs rapportkalender gick inte att nå, frågar Yahoo:', err.message);
     const symboler = [...new Set([...EGEN_LISTA, ...lager.foljer])];
-    const svar = await Promise.allSettled(symboler.map((s) => hamtaBolag(s)));
+    const svar = await Promise.allSettled(symboler.map((s) => hamtaBolag(s, { lugnt: true })));
     const ut = new Map();
     svar.forEach((x, i) => {
       if (x.status !== 'fulfilled' || !x.value.rapport) return;
@@ -182,7 +186,7 @@ async function gorVeckan(id, nuMs, steg) {
 
   // Branschen: sektorns fond mot S&P 500 senaste månaden. Ett plus för starka, en upplysning för svaga.
   steg('Kollar branscherna');
-  const bolag = await Promise.allSettled(alla.map((k) => hamtaBolag(k.symbol)));
+  const bolag = await Promise.allSettled(alla.map((k) => hamtaBolag(k.symbol, { lugnt: true })));
   alla.forEach((k, i) => {
     const b = bolag[i].status === 'fulfilled' ? branschFor(bolag[i].value.sektor, charts, spy, nuMs) : null;
     if (!b) return;
@@ -292,7 +296,7 @@ async function hardStopp(symbol, b) {
 // Lotteriet: reglerna väljer chansbollar, utan AI, och med samma hårda spärrar.
 async function valjLotteri({ pott, rapporter, hopp, kandidater, kandidat, rapportFor, ai, antal }) {
   const aiVal = new Set(aiLista({ ai }));
-  const bolag = await Promise.allSettled(pott.map((x) => hamtaBolag(x.symbol)));
+  const bolag = await Promise.allSettled(pott.map((x) => hamtaBolag(x.symbol, { lugnt: true })));
   const forslag = pott.flatMap((x, i) => {
     const b = bolag[i].status === 'fulfilled' ? bolag[i].value : null;
     const data = {

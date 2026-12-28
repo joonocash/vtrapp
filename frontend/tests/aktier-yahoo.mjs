@@ -191,6 +191,11 @@ export function startaYahoo(port = 0) {
     const svara = (kod, j) => res.writeHead(kod, { 'content-type': 'application/json' }).end(JSON.stringify(j))
     if (server.nere) return svara(500, {})
     if (u.pathname.startsWith('/v8/finance/chart/')) {
+      // trotsig = så många kurser till svarar Yahoo 429 på, "för många frågor"
+      if (server.trotsig > 0) {
+        server.trotsig -= 1
+        return svara(429, { finance: { error: { code: 'Too Many Requests' } } })
+      }
       const c = chart(decodeURIComponent(u.pathname.split('/').pop()))
       return c ? svara(200, c) : svara(404, { chart: { result: null, error: { code: 'Not Found', description: 'No data found' } } })
     }
