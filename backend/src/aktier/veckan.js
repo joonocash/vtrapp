@@ -20,7 +20,7 @@ import { panel } from './ko.js';
 import { kassaManader, slutsats } from './panel.js';
 import { kollaRapport } from './sec.js';
 import {
-  aiLista, ANTAL_LOTTERI, STOPP_LOTTERI, ANTAL_PANEL, ANTAL_SPARA, lasRapportdagar, lotteriPoang, lotteriSignaler, lotteriVarfor, rapportHopp, rapportRorelser, STOR, uppskattaRapportdagar, analysUnderlag, borslage, branschFor, chefUnderlag, SEKTORFONDER, stoppUtfall, VIX, EFTERANALYSEN, forsokStanga, forstaKopdag, fyllPriser, INDEX,
+  aiLista, ANTAL_LOTTERI, rapportStammer, STOPP_LOTTERI, ANTAL_PANEL, ANTAL_SPARA, lasRapportdagar, lotteriPoang, lotteriSignaler, lotteriVarfor, rapportHopp, rapportRorelser, STOR, uppskattaRapportdagar, analysUnderlag, borslage, branschFor, chefUnderlag, SEKTORFONDER, stoppUtfall, VIX, EFTERANALYSEN, forsokStanga, forstaKopdag, fyllPriser, INDEX,
   LAGE, mandagen, newYork, nyVecka, OPPNAR, plusDagar, procent, rapportIVeckan, lasRapporter, SIGNALER, signalStatistik, signalText, text, uppdateraLardomar,
   valjAi, veckoSignaler, veckonummer, VECKOCHEFEN,
 } from './veckoregler.js';
@@ -177,6 +177,21 @@ async function gorVeckan(id, nuMs, steg) {
   const storRapport = (r) => (r && (r.borsvarde == null || r.borsvarde >= STOR) ? r : null);
   const rader = [...charts].filter(([s, c]) => s !== INDEX && c.typ === 'EQUITY')
     .map(([symbol, c]) => ({ symbol, c, r: veckoSignaler(c, nuMs, storRapport(rapporter.get(symbol))) }));
+
+  // Nasdaqs kalender kan ha fel datum. Rapporten räknas bara om Yahoo är överens, eller inte
+  // vet något. Kollas för de aktier som kan bli kandidater eller hamna i Lotteriet.
+  steg('Kollar rapportdatumen mot Yahoo');
+  const kanBli = rader.filter((x) => rapporter.has(x.symbol) && !x.r.bedomning.uteslut).sort((a, b) => b.r.poang - a.r.poang).slice(0, 80);
+  const yahooDatum = await Promise.allSettled(kanBli.map((x) => hamtaBolag(x.symbol, { lugnt: true })));
+  const rapportTvivel = [];
+  kanBli.forEach((x, i) => {
+    const y = yahooDatum[i].status === 'fulfilled' ? yahooDatum[i].value.rapport : null;
+    const r = rapporter.get(x.symbol);
+    if (rapportStammer(r.datum, y)) return;
+    rapportTvivel.push({ symbol: x.symbol, nasdaq: r.datum, yahoo: newYork(y).datum });
+    rapporter.delete(x.symbol);
+    x.r = veckoSignaler(x.c, nuMs, null);
+  });
   const rapportFor = (symbol) => (rapporter.get(symbol) ? { datum: rapporter.get(symbol).datum, tid: rapporter.get(symbol).tid } : null);
   const kandidat = ({ symbol, c, r }) => ({
     symbol, namn: c.namn, valuta: c.valuta, kurs: r.tal.kurs, signaler: r.signaler, poang: r.poang, bedomPoang: r.bedomning.poang,
@@ -250,7 +265,7 @@ async function gorVeckan(id, nuMs, steg) {
         max: 2200,
         tank: 'medium',
       });
-      ai = { ...valjAi(svar, behoriga.map((k) => k.symbol), max), av };
+      ai = { ...valjAi(svar, behoriga, max), av };
     } catch (err) {
       // Reglerna väljer bland dem panelen inte sagt nej till
       ai = { val: behoriga.slice(0, max).map((k) => ({ symbol: k.symbol, varfor: '', risk: '' })), inte: [], text: '', reserv: true, fel: err.message };
@@ -267,7 +282,7 @@ async function gorVeckan(id, nuMs, steg) {
   if (kopDag < id) kopDag = id;
   const vecka = {
     id, nummer: veckonummer(id), skapad: Date.now(), kopDag, kalender: kalla, borslage: lage,
-    index: { symbol: INDEX }, kandidater, regler, reglerBortvalda, ai, lotteri,
+    index: { symbol: INDEX }, kandidater, regler, reglerBortvalda, ai, lotteri, rapportTvivel,
   };
   // Någon kan ha hunnit köpa (dubbelklick, timern): skriv aldrig över en vecka som köpts
   const i = lager.veckor.findIndex((v) => v.id === id);
@@ -311,6 +326,12 @@ async function valjLotteri({ pott, rapporter, hopp, kandidater, kandidat, rappor
   const bortvalda = [];
   for (const f of forslag) {
     if (val.length >= antal) break;
+    // Redan rusat i förhandeln? Då är chansen till stor del redan tagen.
+    const fh = await hamtaForhandel(f.x.symbol).catch(() => null);
+    if (fh?.procent >= 8) {
+      bortvalda.push({ symbol: f.x.symbol, varfor: `Har redan gått +${fh.procent.toFixed(1).replace('.', ',')} % i förhandeln` });
+      continue;
+    }
     const skal = await hardStopp(f.x.symbol, f.b);
     if (skal) bortvalda.push({ symbol: f.x.symbol, varfor: skal });
     else val.push(f);
@@ -410,6 +431,8 @@ export function visaKandidat(k, agda, charts = null) {
     ...avanzaFalt(k.symbol, lager.avanza, k.namn),
     signaler: k.signaler.map((s) => ({ id: s, namn: namn(s) })),
     underStopp: charts && k.kop && !k.salj ? stoppUtfall(charts.get(k.symbol), k.kop) : k.stopp || null,
+    // Hur den gått sedan låtsasköpet, medan veckan pågår
+    sedanKop: charts && k.kop && !k.salj && charts.get(k.symbol) ? (charts.get(k.symbol).kurs / k.kop.kurs - 1) * 100 : null,
     ...(k.lotteri && { underStoppLotteri: charts && k.kop && !k.salj ? stoppUtfall(charts.get(k.symbol), k.kop, null, STOPP_LOTTERI) : k.stoppLotteri || null }),
     procent: procent(k),
     ager: agda.has(k.symbol),

@@ -384,6 +384,11 @@ await test('veckan: rapporterna från Nasdaq, och vilka som räknas', () => {
   assert.equal(med('2027-01-01', null), true)
   assert.equal(med('2027-01-04', 'fore'), false)
   assert.equal(med('2026-12-25', 'efter'), false)
+  // Yahoo ska vara överens inom tre dagar, eller inte veta något
+  assert.equal(V.rapportStammer('2026-12-29', null), true)
+  assert.equal(V.rapportStammer('2026-12-29', tid('2027-01-01T13:00:00Z')), true)
+  assert.equal(V.rapportStammer('2026-12-29', tid('2027-02-23T13:00:00Z')), false)
+  assert.equal(V.rapportStammer('2026-12-29', tid('2026-12-25T13:00:00Z')), false)
 })
 
 // Ett påhittat chart: stängningskurser och volymer, sista dagen fredag 18 december
@@ -424,6 +429,16 @@ await test('veckan: Veckochefen kan bara välja bland dem panelen inte sagt nej 
   assert.equal(v.val[0].varfor, 'Bra trend')
   assert.deepEqual(v.inte, [{ symbol: 'G', varfor: 'för dyr' }])
   assert.deepEqual(V.valjAi(null, ['A']), { val: [], inte: [], text: '' })
+  // Med kandidater: skäl som bara upprepar signalerna byts mot panelens och Skeptikerns texter
+  const k = (symbol, panel) => ({ symbol, signaler: ['volym', 'trend', 'bransch'], bransch: { namn: 'Teknik' }, panel })
+  const lat = V.valjAi({
+    val: [{ symbol: 'A', varfor: 'Volymen har ökat kraftigt, stark trend, stark bransch (teknik).', risk: 'Hög värdering.' }, { symbol: 'B', varfor: 'Rapporten kan lyfta kursen när försäljningen växer.' }],
+    valdes_inte: [{ symbol: 'C', varfor: 'Stark trend, stark bransch (teknik)' }, { symbol: 'D', varfor: 'Stark trend' }],
+  }, [k('A', { text: 'Bolaget växer snabbt.' }), k('B', {}), k('C', { emot: 'Värderingen är redan hög.' }), k('D', {})])
+  assert.deepEqual(lat.val.map((x) => x.varfor), ['Bolaget växer snabbt.', 'Rapporten kan lyfta kursen när försäljningen växer.'])
+  assert.deepEqual(lat.inte, [{ symbol: 'C', varfor: 'Värderingen är redan hög.' }]) // D hade inget eget skäl alls
+  assert.equal(V.upprepar('Rapport tisdag', { signaler: ['rapport'], rapport: { datum: '2026-12-29' } }), true)
+  assert.equal(V.upprepar('Rapporten är en för stor risk.', { signaler: ['rapport'], rapport: { datum: '2026-12-29' } }), false)
 })
 
 // Två veckor på låtsas-kurserna, med fredag 18 december som "nu"
@@ -1132,13 +1147,21 @@ await test('veckans val: skannern letar, panelen granskar och Veckochefen välje
   assert.ok(!a.kandidater.some((k) => ['XLK', 'XLE', '^VIX', 'SPY'].includes(k.symbol)))
   // Lotteriet: HOPPA hoppar på rapporterna och KORT är hårt blankad. DODA är ännu mer
   // blankad men varnar själv för konkurs hos SEC, så den sållas bort.
-  assert.deepEqual(a.lotteri.val.map((x) => [x.symbol, x.signaler]), [['KORT', ['blankad']], ['HOPPA', ['hopp']]])
-  assert.deepEqual(a.lotteri.bortvalda, [{ symbol: 'DODA', varfor: 'Bolaget skriver själv att det är osäkert om det kan leva vidare' }])
+  // KORT hade redan gått 9,1 % i förhandeln.
+  assert.deepEqual(a.lotteri.val.map((x) => [x.symbol, x.signaler]), [['HOPPA', ['hopp']]])
+  assert.deepEqual(a.lotteri.bortvalda, [
+    { symbol: 'DODA', varfor: 'Bolaget skriver själv att det är osäkert om det kan leva vidare' },
+    { symbol: 'KORT', varfor: 'Har redan gått +9,1 % i förhandeln' },
+  ])
   const hoppa = a.kandidater.find((k) => k.symbol === 'HOPPA')
   assert.ok(Math.abs(hoppa.hopp.typisk - 12.1) < 0.6 && hoppa.hopp.senaste.length === 4 && !hoppa.hopp.uppskattad, JSON.stringify(hoppa.hopp))
   assert.ok(!hoppa.signaler.some((s) => s.id === 'rapport')) // för litet bolag för rapportsignalen
   assert.equal(hoppaRapporter().length, 4)
-  assert.ok(a.kandidater.find((k) => k.symbol === 'KORT').lotteri)
+  assert.ok(hoppa.lotteri && !a.kandidater.find((k) => k.symbol === 'KORT')?.lotteri)
+  // Nasdaq säger att UPPAT har rapport, men Yahoo säger om 47 dagar: räknas inte
+  assert.equal(a.rapportTvivel.length, 1)
+  assert.equal(a.rapportTvivel[0].symbol, 'UPPAT')
+  assert.ok(!uppat.signaler.some((s) => s.id === 'rapport') && uppat.rapport === null)
   // Reglerna hoppar också över DODA
   assert.ok(!a.regler.includes('DODA') && a.reglerBortvalda.some((x) => x.symbol === 'DODA'), JSON.stringify([a.regler, a.reglerBortvalda]))
   // Utan igen görs inget nytt val
@@ -1244,6 +1267,7 @@ await test('veckans facit: veckor stängs, Efteranalysen skriver lärdomar och n
   assert.ok(kt.includes('**📅 Veckans aktier, vecka 99**') && kt.includes('⛔ **UPPAT** gick under stop-nivån'), kt)
   const [, sidan] = await api('GET', 'veckan')
   assert.equal(sidan.aktuell.kandidater[0].underStopp.d, dagar.at(-2).d)
+  assert.ok(Math.abs(sidan.aktuell.kandidater[0].sedanKop - (kursen('UPPAT') / (dagar.at(-2).o * 1.2) - 1) * 100) < 1e-6)
   lager.veckor.pop()
 })
 

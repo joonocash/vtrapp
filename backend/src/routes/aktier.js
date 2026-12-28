@@ -475,6 +475,7 @@ router.get('/veckan', asynk(async (req, res) => {
     ai: v.ai,
     regler: v.regler,
     reglerBortvalda: v.reglerBortvalda || [],
+    rapportTvivel: v.rapportTvivel || [],
     kopt: v.index.kop?.d || null,
     salt: v.index.salj?.d || null,
     stangd: v.stangd || null,
