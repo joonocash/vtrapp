@@ -255,7 +255,7 @@ export function startaYahoo(port = 0) {
       if (server.nasdaqNere) return svara(403, {})
       // LUGN och HOPPA bara nära dagen Yahoo säger (om fyra dagar). UPPAT varje dag, fast Yahoo
       // säger om 47 dagar: det datumet ska inte räknas.
-      const nara = Math.abs(Date.parse(`${u.searchParams.get('date')}T12:00:00Z`) - (Date.now() + 4 * 86400000)) <= 2 * 86400000
+      const nara = Math.abs(Date.parse(`${u.searchParams.get('date')}T12:00:00Z`) - (Date.now() + 4 * 86400000)) <= 2.5 * 86400000
       return svara(200, { data: { rows: [
         ...(nara ? [{ symbol: 'LUGN', name: 'Lugn Tillväxt Corp', marketCap: '$4,000,000,000', time: 'time-after-hours' }] : []),
         { symbol: 'UPPAT', name: 'Stadig Uppåt Inc', marketCap: '$4,000,000,000', time: 'time-not-supplied' },
