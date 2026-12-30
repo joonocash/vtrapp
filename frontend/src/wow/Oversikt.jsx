@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { ArrowUpRight } from 'lucide-react';
 import { GULD, ItemNamn, Laddar, MINUS, PLUS, Panel, Ring, Ruta, Sparkline, Stapel, Tom, Val } from './ui.jsx';
 import { useWow } from './api.js';
+import { Hotfixar, VeckanEllerTips } from './Nytt.jsx';
 import { HUS, datumKort, lokalTid, pengar, saljtakt, sedan, tal, timmar, timmarSedan } from './format.js';
 
 const plusMinus = (v) => (v == null ? '#ffffff' : v > 0 ? PLUS : v < 0 ? MINUS : '#ffffff');
@@ -281,8 +282,8 @@ function Yrken({ yrken, navigera }) {
       titel="Yrken"
       className="flex-[1_1_320px]"
       hoger={
-        <button type="button" onClick={() => navigera('gubben')} className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-white/5 px-3 text-sm font-medium text-gray-200 hover:bg-white/10">
-          Vägen <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+        <button type="button" onClick={() => navigera('yrken')} className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-white/5 px-3 text-sm font-medium text-gray-200 hover:bg-white/10">
+          Guiden <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
         </button>
       }
     >
@@ -390,7 +391,7 @@ function GuldGraf({ historik }) {
   );
 }
 
-export default function Oversikt({ data, navigera }) {
+export default function Oversikt({ data, navigera, ladda }) {
   return (
     <div className="flex flex-wrap gap-5">
       <Gubbe data={data} />
@@ -400,6 +401,8 @@ export default function Oversikt({ data, navigera }) {
         <ForraPasset pass={data.last_pass} />
         <BastaUppgradering up={data.best_upgrade} navigera={navigera} />
       </div>
+      <Hotfixar />
+      <VeckanEllerTips level={data.char?.level} mal={data.goal} onMal={() => ladda?.(true)} />
       <Yrken yrken={data.professions} navigera={navigera} />
       <Salj salj={data.sell} />
       <GuldGraf historik={data.gold_history} />

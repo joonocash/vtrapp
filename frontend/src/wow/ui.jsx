@@ -131,19 +131,22 @@ export function Laddar({ rader = 3 }) {
 export function Fel({ fel, igen }) {
   const ingenToken = fel?.status === 503;
   const nere = fel?.status === 502;
+  const gammal = fel?.status === 404;
   return (
     <div className="panel flex flex-col items-start gap-3 p-6">
       <div className="flex items-center gap-2 text-white">
         <AlertTriangle className="h-5 w-5 text-[#fb923c]" aria-hidden="true" />
         <span className="font-display text-lg font-semibold">
-          {ingenToken ? 'WoW-fliken är inte kopplad än' : nere ? 'WoW-assistenten svarar inte' : 'Något gick fel'}
+          {ingenToken ? 'WoW-fliken är inte kopplad än' : nere ? 'WoW-assistenten svarar inte' : gammal ? 'WoW-assistenten behöver uppdateras' : 'Något gick fel'}
         </span>
       </div>
       <p className="max-w-xl text-sm text-gray-300">
         {fel?.tips ||
           (nere
             ? 'Boten kanske startar om efter en deploy. Prova igen om en minut.'
-            : String(fel?.message || fel))}
+            : gammal
+              ? 'Den här vyn finns först i den senaste versionen. Merga PR:erna i wow-assistent, så dyker den upp.'
+              : String(fel?.message || fel))}
       </p>
       {igen && (
         <button

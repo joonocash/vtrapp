@@ -118,6 +118,11 @@ function HusRutor({ item }) {
                     ? `${andel} % över normalt`
                     : 'normalt'}
             </div>
+            {h.trend != null && (
+              <div className="text-xs text-[#fdba74]">
+                priset {h.trend < 0 ? 'faller' : 'stiger'}, {h.trend < 0 ? '−' : '+'}{Math.abs(Math.round(h.trend * 100))} % på ett dygn
+              </div>
+            )}
           </div>
         );
       })}

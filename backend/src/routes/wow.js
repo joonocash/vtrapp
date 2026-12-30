@@ -16,7 +16,7 @@ const ENV_FIL = process.env.WOW_ENV_FILE || path.join(os.homedir(), 'wow-assiste
 const TIMEOUT_MS = 25000;
 
 // Vägar som får skickas vidare. Allt annat svarar 404 här.
-const VAGAR = [
+export const VAGAR = [
   ['GET', /^overview$/],
   ['GET', /^search$/],
   ['GET', /^item\/\d+$/],
@@ -25,6 +25,12 @@ const VAGAR = [
   ['GET', /^arbitrage$/],
   ['GET', /^gear$/],
   ['GET', /^craft$/],
+  ['GET', /^craft\/profit$/],
+  ['GET', /^supplies$/],
+  ['GET', /^hotfixes$/],
+  ['GET', /^checklist$/],
+  ['POST', /^checklist$/],
+  ['POST', /^goal$/],
   ['GET', /^affarer$/],
   ['GET', /^farm$/],
   ['GET', /^watch$/],

@@ -3,7 +3,9 @@
 //   #/wow/marknad    marknad, #/wow/marknad/4306 öppnar ett item
 //   #/wow/affarer    köpt och sålt på AH (fakturorna i brevlådan)
 //   #/wow/farm       guld per timme per zon och vad som är värt att farma
-//   #/wow/gubben     utrustning och yrken
+//   #/wow/gubben     utrustning och uppgraderingar
+//   #/wow/yrken      yrkesguiden 1–300, och vad som är värt att crafta och sälja
+//   #/wow/crates     Waylaid Crates och Craftsman's Writs
 //   #/wow/ah         inköpslistan att ha på mobilen vid AH
 import { lazy, Suspense } from 'react';
 import { useWow } from './api.js';
@@ -15,6 +17,8 @@ const Marknad = lazy(() => import('./Marknad.jsx'));
 const Affarer = lazy(() => import('./Affarer.jsx'));
 const Farm = lazy(() => import('./Farm.jsx'));
 const Gubben = lazy(() => import('./Gubben.jsx'));
+const Yrken = lazy(() => import('./Yrken.jsx'));
+const Crates = lazy(() => import('./Crates.jsx'));
 const VidAH = lazy(() => import('./VidAH.jsx'));
 
 const DELAR = [
@@ -22,7 +26,9 @@ const DELAR = [
   { id: 'marknad', namn: 'Marknad' },
   { id: 'affarer', namn: 'Affärer' },
   { id: 'farm', namn: 'Farm' },
-  { id: 'gubben', namn: 'Gubben och yrken', kort: 'Gubben' },
+  { id: 'gubben', namn: 'Gubben' },
+  { id: 'yrken', namn: 'Yrken' },
+  { id: 'crates', namn: 'Crates' },
   { id: 'ah', namn: 'Vid AH' },
 ];
 
@@ -54,24 +60,17 @@ export default function WowPage({ sub = '', ga }) {
           <Statusrad data={oversikt.data} />
         </div>
         <nav aria-label="Delar av WoW-fliken" className="w-full sm:w-auto">
-          <ul className="grid grid-cols-3 gap-1 rounded-xl bg-white/[0.03] p-1 ring-1 ring-ink-line sm:flex">
+          <ul className="grid grid-cols-4 gap-1 rounded-xl bg-white/[0.03] p-1 ring-1 ring-ink-line sm:flex">
             {DELAR.map((d) => (
               <li key={d.id} className="flex sm:flex-none">
                 <a
                   href={`#/wow${d.id ? `/${d.id}` : ''}`}
                   aria-current={d.id === aktiv ? 'page' : undefined}
-                  className={`flex min-h-[40px] flex-1 items-center justify-center whitespace-nowrap rounded-lg px-2 text-sm font-medium transition-colors sm:px-3.5 ${
+                  className={`flex min-h-[40px] flex-1 items-center justify-center whitespace-nowrap rounded-lg px-1 text-[13px] font-medium transition-colors sm:px-3 sm:text-sm ${
                     d.id === aktiv ? 'bg-accent-soft text-white' : 'text-gray-300 hover:bg-white/[0.04] hover:text-white'
                   }`}
                 >
-                  {d.kort ? (
-                    <>
-                      <span className="sm:hidden">{d.kort}</span>
-                      <span className="hidden sm:inline">{d.namn}</span>
-                    </>
-                  ) : (
-                    d.namn
-                  )}
+                  {d.namn}
                 </a>
               </li>
             ))}
@@ -86,7 +85,7 @@ export default function WowPage({ sub = '', ga }) {
           ) : !oversikt.data ? (
             <Laddar rader={6} />
           ) : (
-            <Oversikt data={oversikt.data} navigera={navigera} />
+            <Oversikt data={oversikt.data} navigera={navigera} ladda={oversikt.ladda} />
           ))}
         {aktiv === 'marknad' && (
           <Marknad
@@ -97,7 +96,9 @@ export default function WowPage({ sub = '', ga }) {
         )}
         {aktiv === 'affarer' && <Affarer />}
         {aktiv === 'farm' && <Farm />}
-        {aktiv === 'gubben' && <Gubben navigera={navigera} />}
+        {aktiv === 'gubben' && <Gubben />}
+        {aktiv === 'yrken' && <Yrken navigera={navigera} />}
+        {aktiv === 'crates' && <Crates />}
         {aktiv === 'ah' && <VidAH navigera={navigera} />}
       </Suspense>
     </div>
