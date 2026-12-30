@@ -1,6 +1,6 @@
 // Tester för WoW-fliken i backend. Kör: node frontend/tests/wow-proxy.test.mjs
 import assert from 'node:assert/strict'
-import { lasEnv } from '../../backend/src/routes/wow.js'
+import { VAGAR, lasEnv } from '../../backend/src/routes/wow.js'
 
 let passed = 0
 const test = (name, fn) => {
@@ -30,6 +30,13 @@ test('läser WoW-assistentens .env', () => {
 
 test('klarar Windows-radslut', () => {
   assert.deepEqual(lasEnv('A=1\r\nB=2\r\n'), { A: '1', B: '2' })
+})
+
+test('släpper bara igenom vägar som finns i WoW-assistenten', () => {
+  const ok = (metod, vag) => VAGAR.some(([m, monster]) => m === metod && monster.test(vag))
+  for (const vag of ['craft', 'craft/profit', 'supplies', 'hotfixes', 'checklist']) assert.ok(ok('GET', vag), vag)
+  assert.ok(ok('POST', 'checklist') && ok('POST', 'goal'))
+  assert.ok(!ok('GET', 'goal') && !ok('POST', 'craft') && !ok('GET', 'craft/annat') && !ok('GET', '../notify'))
 })
 
 console.log(`\n${passed} tester ok`)

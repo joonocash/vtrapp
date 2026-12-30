@@ -77,6 +77,11 @@ function Tips({ picks }) {
                 </span>
                 <span className="text-xs text-gray-400">{e.per_day != null ? saljtakt(e.per_day) : ''}</span>
               </div>
+              {(e.double || e.lotus) && (
+                <p className="text-xs text-[#86efac]">
+                  {[e.double && 'dubbelt per nod sedan 17 dec', e.lotus && '1–3 % chans på Black Lotus'].filter(Boolean).join(' · ')}
+                </p>
+              )}
               <ul className="flex flex-col gap-0.5 text-[13px] text-gray-300">
                 {e.spots.slice(0, 3).map((s) => (
                   <li key={s}>{s}</li>
@@ -101,7 +106,7 @@ function Tips({ picks }) {
           ))}
         </p>
       )}
-      <p className="text-xs text-gray-400">Platserna är från vanilla och kan skilja sig i Forever.</p>
+      <p className="text-xs text-gray-400">Platserna är mest från vanilla och kan skilja sig i Forever.</p>
     </Panel>
   );
 }

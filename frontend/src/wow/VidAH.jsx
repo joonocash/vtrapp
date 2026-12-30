@@ -1,9 +1,9 @@
 // Vid AH: inköpslistan för yrket i stort format, att bocka av med telefonen bredvid dig.
-// Bockarna delas med listan under Gubben och yrken.
+// Yrke, läge och bockar delas med yrkesguiden.
 import { useBockar, useWow } from './api.js';
 import { Fel, GULD, ItemNamn, Laddar, Panel, Tom, Val } from './ui.jsx';
 import { kvalitetsfarg, pengar } from './format.js';
-import { useYrke } from './Gubben.jsx';
+import { guideVag, useGuide } from './guide.js';
 
 function chip(i, klar) {
   if (klar) return { text: 'klar', klass: 'bg-white/5 text-gray-400' };
@@ -33,8 +33,8 @@ function Bevakningar() {
 }
 
 export default function VidAH({ navigera }) {
-  const [yrke, setYrke] = useYrke();
-  const { data, fel, laddar, ladda } = useWow(`craft${yrke ? `?prof=${encodeURIComponent(yrke)}` : ''}`, { intervall: 120_000 });
+  const [val, andra] = useGuide();
+  const { data, fel, laddar, ladda } = useWow(guideVag(val), { intervall: 120_000 });
   const plan = data?.plan;
   const { bockar, vaxla } = useBockar(plan ? `wow-inkop-${plan.profession}-${plan.target}` : 'wow-inkop');
 
@@ -43,7 +43,7 @@ export default function VidAH({ navigera }) {
   if (!plan) {
     return (
       <Panel titel="Inköpslista">
-        <Tom>Inga yrken med recept. De syns i Blizzards API efter en utloggning.</Tom>
+        <Tom>Välj ett yrke i yrkesguiden först.</Tom>
       </Panel>
     );
   }
@@ -60,7 +60,7 @@ export default function VidAH({ navigera }) {
         hoger={lista.length > 0 && <span className="text-[13px] text-gray-400">{klara} av {lista.length} klara</span>}
       >
         {data.professions.length > 1 && (
-          <Val etikett="Yrke" val={plan.profession} onVal={setYrke} alternativ={data.professions.map((p) => ({ id: p.name, namn: p.name }))} />
+          <Val etikett="Yrke" val={plan.profession} onVal={(yrke) => andra({ yrke, fran: null, till: null })} alternativ={data.professions.map((p) => ({ id: p.name, namn: p.name }))} />
         )}
         {!plan.steps.length ? (
           <Tom>Hittar ingen väg med kända priser för {plan.profession} just nu. Prisdatan kanske inte räcker än.</Tom>
@@ -101,7 +101,7 @@ export default function VidAH({ navigera }) {
       </Panel>
       <button
         type="button"
-        onClick={() => navigera('gubben')}
+        onClick={() => navigera('yrken')}
         className="min-h-[44px] self-center rounded-lg px-4 text-sm font-medium text-gray-300 hover:bg-white/5 hover:text-white"
       >
         Se hela yrkesvägen
