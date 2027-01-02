@@ -90,6 +90,11 @@ export default function RotspelPage({ sub, ga }) {
     if (!activeId) refresh()
   }, [activeId, refresh])
 
+  // Partyspelen har inga topplistor. Den som fått en rumskod ska rakt in.
+  if (getGame(activeId)?.helsida) {
+    return <Helsida key={activeId} game={getGame(activeId)} onExit={stang} />
+  }
+
   if (!player) return <NameGate onSubmit={setPlayer} />
 
   if (activeId) {
@@ -294,6 +299,27 @@ class SpelFelgrans extends Component {
     }
     return this.props.children
   }
+}
+
+// Partyspelen (Agenter, Imposter) har egen layout och fyller sidan själva.
+// --app-min-h minskas med tillbaka-radens höjd, annars blir Imposter för hög.
+function Helsida({ game, onExit }) {
+  const Component = useMemo(() => lazy(game.load), [game])
+  return (
+    <div style={{ '--app-min-h': 'calc(100dvh - var(--topbar-h) - var(--bottomnav-h) - var(--safe-bottom) - 48px)' }}>
+      <button
+        onClick={onExit}
+        className="flex h-12 items-center gap-2 px-3 text-sm font-medium text-gray-300 hover:text-white sm:px-0"
+      >
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Alla spel
+      </button>
+      <SpelFelgrans resetKey={game.id} onExit={onExit}>
+        <Suspense fallback={<div className="grid h-64 place-items-center text-sm text-gray-500">Laddar…</div>}>
+          <Component />
+        </Suspense>
+      </SpelFelgrans>
+    </div>
+  )
 }
 
 function GameShell({ gameId, player, onExit }) {

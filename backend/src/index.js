@@ -8,6 +8,7 @@ import cassieRoutes from './routes/cassie.js';
 import krossenRoutes from './routes/krossen.js';
 import wowRoutes from './routes/wow.js';
 import aktierRoutes, { startaFacit } from './routes/aktier.js';
+import jobbRoutes from './routes/jobb.js';
 import { startaVeckan } from './aktier/veckan.js';
 import errorHandler from './middleware/errorHandler.js';
 
@@ -32,6 +33,7 @@ app.use('/api/cassie', cassieRoutes);
 app.use('/api/krossen', krossenRoutes);
 app.use('/api/wow', wowRoutes);
 app.use('/api/aktier', aktierRoutes);
+app.use('/api/jobb', jobbRoutes);
 
 // Health check
 app.get('/health', (req, res) => {

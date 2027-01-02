@@ -8,6 +8,9 @@ import { useCallback, useEffect, useState } from 'react';
 // query-strängen orörda. Omladdning, bakåtknapp och delade länkar landar
 // därmed på rätt ställe.
 
+// Agenter och Imposter var egna flikar förut. Gamla länkar ska hitta dit ändå.
+const FLYTTAT = { agenter: 'agenter', agents: 'agenter', imposter: 'imposter' };
+
 export function lasRutt() {
   const ra = window.location.hash.replace(/^#\/?/, '');
   const [app = '', ...resten] = ra.split('/').filter(Boolean);
@@ -17,6 +20,8 @@ export function lasRutt() {
   } catch {
     sub = resten.join('/');
   }
+  const flyttat = FLYTTAT[app.toLowerCase()];
+  if (flyttat) return { app: 'rotspel', sub: flyttat };
   return { app: app.toLowerCase(), sub };
 }
 

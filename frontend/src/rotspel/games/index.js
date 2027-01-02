@@ -24,6 +24,9 @@
 //                 begränsningen. Saknas fältet antas 1 (kvadratiskt). Bara
 //                 relevant för spel som faktiskt använder var(--spelbredd)
 //                 istället för ett hårdkodat max-w.
+//   helsida       true för partyspel med egen layout: fyller sidan utan spelruta,
+//                 topplista och fullskärmsknapp, och kräver inget spelarnamn.
+//                 Bredden sätts med breddFor i shell/appar.js.
 //   load          () => import(...) för React-spel
 //   iframe        sökväg till statiskt spel, används istället för load
 //
@@ -190,6 +193,30 @@ export const GAMES = [
     reglage: ['ljud', 'skak', 'hitstop'],
     forhallande: 0.5,
     load: () => import('./pixel/PixelGame.jsx'),
+  },
+  {
+    id: 'agenter',
+    name: 'Agenter',
+    blurb: 'Ordspel i två lag. Spela på en skärm eller var för sig med rumskod.',
+    category: 'party',
+    accent: 'text-blue-400',
+    ikon: '🕵️',
+    farg: '#60a5fa',
+    scoreFormat: 'none',
+    helsida: true,
+    load: () => import('../../components/agents/AgentsGame.jsx'),
+  },
+  {
+    id: 'imposter',
+    name: 'Imposter',
+    blurb: 'Skicka runt telefonen. Alla får samma ord, utom en som måste bluffa.',
+    category: 'party',
+    accent: 'text-pink-400',
+    ikon: '🎭',
+    farg: '#ff4466',
+    scoreFormat: 'none',
+    helsida: true,
+    load: () => import('../../components/ImpostorGame.jsx'),
   },
 
   // --- Exempel: spel från GitHub som iframe ---

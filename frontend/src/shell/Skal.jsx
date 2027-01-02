@@ -131,11 +131,12 @@ const BREDD = {
   full: 'max-w-none px-3 pt-2 pb-[calc(var(--bottomnav-h)+var(--safe-bottom)+1.5rem)] sm:px-6 sm:pt-4 md:py-6',
 };
 
-export default function Skal({ aktiv, children }) {
+export default function Skal({ aktiv, sub = '', children }) {
+  const bredd = aktiv?.breddFor?.[sub] || aktiv?.bredd;
   return (
     <div className="skal-glod min-h-[100dvh]">
       <Toppbar aktiv={aktiv} />
-      <main className={`mx-auto w-full ${BREDD[aktiv?.bredd] || BREDD.normal}`}>
+      <main className={`mx-auto w-full ${BREDD[bredd] || BREDD.normal}`}>
         {children}
       </main>
       <Bottenmeny aktiv={aktiv} />
