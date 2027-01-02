@@ -1,6 +1,6 @@
 # vtrapp
 
-En självhostad sajt med avgångar i realtid för hållplatser i Göteborg (data från Trafiklab), två partyspel, en samling rötspel, kartverktyget Cassie, en WoW-flik och en aktieflik.
+En självhostad sajt med avgångar i realtid för hållplatser i Göteborg (data från Trafiklab), en jobbflik, en samling rötspel och partyspel, kartverktyget Cassie, en WoW-flik och en aktieflik.
 
 ![Västtrafik](https://img.shields.io/badge/V%C3%A4sttrafik-API-0071BC)
 ![React](https://img.shields.io/badge/React-18.2.0-61DAFB?logo=react)
@@ -11,9 +11,8 @@ En självhostad sajt med avgångar i realtid för hållplatser i Göteborg (data
 | Adress | App | Kod |
 | --- | --- | --- |
 | `#/avgangar` | Avgångar i realtid, hållplatssök, linjefilter | `frontend/src/components/DeparturesPage.jsx` |
-| `#/agenter` | Agenter – ordspel 5×5, en skärm eller flera enheter | `frontend/src/components/agents/` |
-| `#/imposter` | Imposter Who? – bluffspel runt bordet | `frontend/src/components/ImpostorGame.jsx` |
-| `#/rotspel` | Rötspel – småspel med topplistor (`#/rotspel/<spel-id>`) | `frontend/src/rotspel/` |
+| `#/jobb` | Jobb – tavla med jobbtips och ansökningar, brev och listan till aktivitetsrapporten (`#/jobb/rapport`, `#/jobb/<annons-id>`) | `frontend/src/jobb/`, `backend/src/routes/jobb.js`, `backend/src/jobb/` |
+| `#/rotspel` | Rötspel – småspel med topplistor (`#/rotspel/<spel-id>`), och partyspelen Agenter (`frontend/src/components/agents/`) och Imposter (`frontend/src/components/ImpostorGame.jsx`) | `frontend/src/rotspel/` |
 | `#/cassie` | Cassie – 3D-lastbil längs en riktig rutt, b-roll | `frontend/src/cassie/` |
 | `#/wow` | WoW – gubben, guldet, AH-fynd, prisgrafer, affärer, farmtips, uppgraderingar, yrkesguide 1–300, crates och hotfixar från WoW-assistenten (`#/wow/marknad`, `#/wow/affarer`, `#/wow/farm`, `#/wow/gubben`, `#/wow/yrken`, `#/wow/crates`, `#/wow/ah`) | `frontend/src/wow/`, `backend/src/routes/wow.js` |
 | `#/aktier` | Aktier – det du äger och följer, starka USA-aktier och facit (`#/aktier/usa`, `#/aktier/facit`) | `frontend/src/aktier/`, `backend/src/routes/aktier.js`, `backend/src/aktier/` |
@@ -22,6 +21,16 @@ Vilken app som visas ligger i adressens hash, så omladdning, bakåtknapp och
 delade länkar landar rätt. Menyn (toppbar på dator, bottenmeny på mobil)
 byggs från listan i `frontend/src/shell/appar.js` – ny app = ny rad där.
 Nytt rötspel: se [LAGG-TILL-SPEL.md](LAGG-TILL-SPEL.md).
+
+**Jobb-fliken** får sina tips från n8n, som söker på Platsbanken varje morgon och skickar hit dem
+(`POST /api/jobb/tips`). Allt sparas i `backend/data/jobb.json`, som inte ligger i git.
+
+- Ett jobb flyttas mellan Tips, Sökt, Intervju och Svar med knapparna eller genom att dra kortet.
+- *Skriv brev* ber n8n skriva ett utkast. Webbläsaren anropar n8n direkt, så det går bara när man
+  når n8n. Brevet kommer tillbaka via `PUT /api/jobb/<id>/brev`. Adressen till n8n följer med tipsen.
+- *Rapporten* visar månadens sökta jobb med kopiera-knappar, i samma ordning som fälten på
+  Arbetsförmedlingens sida. Bara jobb man själv markerat som sökta kommer med.
+- n8n hämtar Discord-texten från `GET /api/jobb/discord?sajt=<sajtens adress>`.
 
 **WoW-fliken** hämtar allt från WoW-assistenten (repot `wow-assistent`) som kör på samma
 server. Backend skickar `/api/wow/*` vidare till `http://127.0.0.1:8080/api/wow/*` och läser

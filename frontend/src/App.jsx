@@ -65,7 +65,7 @@ export default function App() {
   }, [aktiv.id]);
 
   return (
-    <Skal aktiv={aktiv}>
+    <Skal aktiv={aktiv} sub={rutt.sub}>
       <AppFelgrans appId={aktiv.id}>
         <Suspense fallback={<Laddar />}>
           <Komponent sub={rutt.sub} ga={(sokvag, opt) => ga(`${aktiv.id}${sokvag ? `/${sokvag}` : ''}`, opt)} />

@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { TramFront, Grid3x3, VenetianMask, Gamepad2, Truck, Swords, TrendingUp } from 'lucide-react';
+import { TramFront, BriefcaseBusiness, Gamepad2, Truck, Swords, TrendingUp } from 'lucide-react';
 import DeparturesPage from '../components/DeparturesPage.jsx';
 
 export const SAJTNAMN = 'vtrapp';
@@ -14,6 +14,7 @@ export const SAJTNAMN = 'vtrapp';
 //             'spel'   — som normal men nästan kant-i-kant på mobil (Agenter)
 //             'smal'   — telefonkolumn, kant-i-kant på mobil (Imposter)
 //             'full'   — hela bredden (Cassie behöver plats för karta + panel)
+//   breddFor  undersidor som vill ha en annan bredd, { undersida: bredd }
 //
 // Allt utom startsidan laddas först när man går dit, så Cassies three.js och
 // spelen inte gör förstasidan långsam.
@@ -26,24 +27,18 @@ export const APPAR = [
     Komponent: DeparturesPage,
   },
   {
-    id: 'agenter',
-    namn: 'Agenter',
-    ikon: Grid3x3,
-    bredd: 'spel',
-    Komponent: lazy(() => import('../components/agents/AgentsGame.jsx')),
-  },
-  {
-    id: 'imposter',
-    namn: 'Imposter',
-    ikon: VenetianMask,
-    bredd: 'smal',
-    Komponent: lazy(() => import('../components/ImpostorGame.jsx')),
+    id: 'jobb',
+    namn: 'Jobb',
+    ikon: BriefcaseBusiness,
+    bredd: 'normal',
+    Komponent: lazy(() => import('../jobb/JobbPage.jsx')),
   },
   {
     id: 'rotspel',
     namn: 'Rötspel',
     ikon: Gamepad2,
     bredd: 'normal',
+    breddFor: { agenter: 'spel', imposter: 'smal' },
     Komponent: lazy(() => import('../rotspel/RotspelPage.jsx')),
   },
   {
@@ -72,7 +67,7 @@ export const APPAR = [
 export const STARTAPP = APPAR[0];
 
 // Gamla flik-id:n från innan appen låg i adressen, ifall någon sparat en länk.
-const ALIAS = { departures: 'avgangar', agents: 'agenter', 'rötspel': 'rotspel' };
+const ALIAS = { departures: 'avgangar', 'rötspel': 'rotspel' };
 
 export function hittaApp(id) {
   const rent = ALIAS[id] || id;

@@ -5,10 +5,9 @@
 //   #/aktier/veckan   veckans aktier: AI:n låtsasköper på måndagen och säljer veckan efter
 //   #/aktier/facit    sålda aktier och hur förslagen gått mot S&P 500
 import { useCallback, useEffect, useState } from 'react';
-import { X } from 'lucide-react';
 import { anropa, useAktier } from './api.js';
 import { kurs } from './format.js';
-import { Fel, Knapp } from './ui.jsx';
+import { Besked, Fel } from './ui.jsx';
 import { Laddar } from '../wow/ui.jsx';
 import Mina from './Mina.jsx';
 import Usa from './Usa.jsx';
@@ -32,26 +31,6 @@ function Borslage({ marknad }) {
       <span className="h-2 w-2 rounded-full" style={{ background: !marknad ? '#fb923c' : marknad.oppen ? '#4ade80' : '#6b768e' }} aria-hidden="true" />
       {text}
     </p>
-  );
-}
-
-// Meddelande längst ner efter ett köp eller en försäljning, med ångra-knapp.
-function Besked({ besked, stang }) {
-  useEffect(() => {
-    if (!besked) return undefined;
-    const id = setTimeout(stang, besked.angra ? 12_000 : 7_000);
-    return () => clearTimeout(id);
-  }, [besked, stang]);
-  return (
-    <div role="status" className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--bottomnav-h)+var(--safe-bottom)+12px)] z-50 flex justify-center px-3">
-      {besked && (
-        <div className="pointer-events-auto flex max-w-lg animate-fade-up items-center gap-2 rounded-xl bg-ink-high py-1.5 pl-4 pr-1.5 text-sm text-white shadow-panel ring-1 ring-ink-line-strong">
-          <span className="min-w-0 py-1.5" style={besked.fel ? { color: '#fca5a5' } : undefined}>{besked.text}</span>
-          {besked.angra && <Knapp stil="tyst" className="!text-[#9dbbff]" onClick={besked.angra}>Ångra</Knapp>}
-          <Knapp stil="tyst" className="!px-2.5" aria-label="Stäng meddelandet" onClick={stang}><X className="h-4 w-4" aria-hidden="true" /></Knapp>
-        </div>
-      )}
-    </div>
   );
 }
 

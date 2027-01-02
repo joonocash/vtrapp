@@ -1,7 +1,8 @@
 // Byggstenar för Aktier-flikens vyer. Paneler och rutor delas med WoW-fliken.
-import { useState } from 'react';
-import { AlertTriangle, ExternalLink, RefreshCw, Search, Users } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, ExternalLink, RefreshCw, Search, Users, X } from 'lucide-react';
 import { farg, procent } from './format.js';
+import { kopiera } from '../utils/kopiera.js';
 
 const BAS = 'inline-flex min-h-[44px] items-center justify-center gap-2 whitespace-nowrap rounded-lg px-4 text-sm font-medium transition-colors disabled:opacity-50';
 const STIL = {
@@ -14,26 +15,9 @@ export function Knapp({ stil = 'vanlig', className = '', ...rest }) {
   return <button type="button" className={`${BAS} ${STIL[stil]} ${className}`} {...rest} />;
 }
 
-// liten = bara ikonen på mobil, där raden annars blir för trång
-// navigator.clipboard finns bara på https, och sajten körs på http hemma.
-function kopiera(text) {
-  const f = document.createElement('textarea');
-  f.value = text;
-  f.style.cssText = 'position:fixed;top:0;left:0;opacity:0';
-  document.body.append(f);
-  f.select();
-  let ok = false;
-  try {
-    ok = document.execCommand('copy');
-  } catch {
-    // får inte kopiera: då får man skriva namnet själv
-  }
-  f.remove();
-  return ok;
-}
-
 // Finns ingen direktlänk öppnas Avanzas sök med bolagsnamnet kopierat. Med onSok kan
 // raden då visa fältet där man klistrar in rätt länk (SparaLank).
+// liten = bara ikonen på mobil, där raden annars blir för trång
 export function AvanzaKnapp({ rad, stil = 'vanlig', liten = false, onSok, className = '' }) {
   const Ikon = rad.harLank ? ExternalLink : Search;
   return (
@@ -109,6 +93,26 @@ export function Fel({ fel, igen }) {
       <Knapp stil="stark" onClick={igen}>
         <RefreshCw className="h-4 w-4" aria-hidden="true" /> Försök igen
       </Knapp>
+    </div>
+  );
+}
+
+// Meddelande längst ner efter något man gjort, med ångra-knapp.
+export function Besked({ besked, stang }) {
+  useEffect(() => {
+    if (!besked) return undefined;
+    const id = setTimeout(stang, besked.angra ? 12_000 : 7_000);
+    return () => clearTimeout(id);
+  }, [besked, stang]);
+  return (
+    <div role="status" className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--bottomnav-h)+var(--safe-bottom)+12px)] z-50 flex justify-center px-3">
+      {besked && (
+        <div className="pointer-events-auto flex max-w-lg animate-fade-up items-center gap-2 rounded-xl bg-ink-high py-1.5 pl-4 pr-1.5 text-sm text-white shadow-panel ring-1 ring-ink-line-strong">
+          <span className="min-w-0 py-1.5" style={besked.fel ? { color: '#fca5a5' } : undefined}>{besked.text}</span>
+          {besked.angra && <Knapp stil="tyst" className="!text-[#9dbbff]" onClick={besked.angra}>Ångra</Knapp>}
+          <Knapp stil="tyst" className="!px-2.5" aria-label="Stäng meddelandet" onClick={stang}><X className="h-4 w-4" aria-hidden="true" /></Knapp>
+        </div>
+      )}
     </div>
   );
 }
